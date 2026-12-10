@@ -1,0 +1,33 @@
+# Alertmanager: grouping, deduplication and routing of the Bifrost alerts.
+# By default alerts are only shown in the Alertmanager UI (http://127.0.0.1:9093).
+# To page someone, uncomment ONE receiver below and set route.receiver to its name.
+route:
+  receiver: ui-only
+  group_by: [alertname]
+  group_wait: 10s
+  group_interval: 1m
+  repeat_interval: 1h
+
+# While the system is failing over or running on the backup, "PrimaryDown" is expected
+# and would only add noise, so it is muted.
+inhibit_rules:
+  - source_matchers: ['alertname=~"FailoverInProgress|ServingFromBackup"']
+    target_matchers: ['alertname="PrimaryDown"']
+
+receivers:
+  - name: ui-only
+
+  # - name: pagerduty
+  #   pagerduty_configs:
+  #     - routing_key: <PagerDuty Events API v2 integration key>
+  #       send_resolved: true
+
+  # - name: opsgenie
+  #   opsgenie_configs:
+  #     - api_key: <Opsgenie API key>
+  #       send_resolved: true
+
+  # - name: webhook                       # Slack-compatible or any HTTP endpoint
+  #   webhook_configs:
+  #     - url: https://example.com/bifrost-alerts
+  #       send_resolved: true

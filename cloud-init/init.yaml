@@ -1,0 +1,27 @@
+#cloud-config
+# Initialization of the Bifrost backup server (provider-independent).
+package_update: true
+package_upgrade: false
+
+packages:
+  - nginx
+  - curl
+  - ufw
+
+write_files:
+  - path: /var/www/html/index.html
+    content: |
+      Bifrost backup node active
+  - path: /var/www/html/health
+    content: |
+      healthy
+
+runcmd:
+  # Host firewall: only web traffic (and ping) reaches the server
+  - ufw default deny incoming
+  - ufw default allow outgoing
+  - ufw allow 80/tcp
+  - ufw allow 443/tcp
+  - ufw --force enable
+  - systemctl enable nginx
+  - systemctl restart nginx

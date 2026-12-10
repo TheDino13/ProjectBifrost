@@ -1,0 +1,34 @@
+# secrets
+*.env
+*.pem
+*.key
+id_rsa*
+*.tfvars
+*.auto.tfvars
+
+# OpenTofu
+*.tfstate
+*.tfstate.*
+.terraform/
+*.tfplan
+# runtime data
+data/*
+!data/.gitkeep
+*.log
+failover_events.json
+
+# python
+__pycache__/
+.pytest_cache/
+.venv/
+venv/
+.coverage
+htmlcov/
+.ruff_cache/
+.mypy_cache/
+
+# misc
+.vscode/
+.idea/
+.DS_Store
+*.zip

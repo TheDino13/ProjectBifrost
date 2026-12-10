@@ -1,0 +1,46 @@
+# vmagent scrape configuration. Percent-brace placeholders are filled from environment variables.
+global:
+  scrape_interval: 30s
+
+scrape_configs:
+  # HTTP probe of the primary health endpoint through the blackbox exporter
+  - job_name: primary
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets: ["%{PRIMARY_ENDPOINT}"]
+        labels:
+          provider: aws
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox:9115
+
+  # HTTP probe of the public domain (what clients see, before and after failover)
+  - job_name: domain
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets: ["http://%{CF_DOMAIN}/health"]
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox:9115
+
+  # Metrics exposed by the orchestrator (state, failures, phase durations, backup health)
+  - job_name: orchestrator
+    static_configs:
+      # orchestrator:9108 in Docker Compose, host.docker.internal:9108 when it runs with python on the host
+      - targets: ["%{ORCHESTRATOR_METRICS_TARGET}"]
+
+  - job_name: victoriametrics
+    static_configs:
+      - targets: ["victoriametrics:8428"]

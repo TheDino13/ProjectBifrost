@@ -1,0 +1,13 @@
+.env
+.git
+.github
+**/__pycache__
+.pytest_cache
+**/.terraform
+**/*.tfstate*
+.terraform.lock.hcl
+data/
+monitoring/
+tests/
+*.log
+failover_events.json

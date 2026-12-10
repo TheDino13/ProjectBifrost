@@ -1,0 +1,58 @@
+# Alert rules evaluated by vmalert against VictoriaMetrics (PromQL syntax).
+# Alertmanager decides who is paged (see monitoring/alertmanager/alertmanager.yml).
+groups:
+  - name: bifrost
+    interval: 30s
+    rules:
+      - alert: OrchestratorDown
+        expr: up{job="orchestrator"} == 0 or absent(up{job="orchestrator"})
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Bifrost orchestrator is not running"
+          description: "No metrics from the orchestrator for 2 minutes. Failover will NOT happen until it is back."
+
+      - alert: PrimaryDown
+        expr: probe_success{job="primary"} == 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Primary (AWS) health check fails"
+          description: "{{ $labels.instance }} does not answer. The orchestrator starts a failover after the threshold."
+
+      - alert: FailoverInProgress
+        expr: bifrost_state == 1
+        labels:
+          severity: critical
+        annotations:
+          summary: "Failover to the backup provider is running"
+          description: "The orchestrator is creating the OVHcloud backup and will move the DNS record."
+
+      - alert: ServingFromBackup
+        expr: bifrost_state == 2
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Traffic is served by the backup (OVHcloud)"
+          description: "Failover is complete. When AWS works again, run: bifrostctl failback"
+
+      - alert: BackupUnhealthy
+        expr: bifrost_state == 2 and bifrost_backup_up == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Backup server does not answer its health check"
+          description: "Traffic points to the backup, but the backup fails. Manual action is needed."
+
+      - alert: DomainDown
+        expr: probe_success{job="domain"} == 0
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Public domain is not reachable"
+          description: "{{ $labels.instance }} fails for 3 minutes - this is what the users see."

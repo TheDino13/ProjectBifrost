@@ -1,0 +1,721 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bifrost Console</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #000000;
+    --surface: #0a0a0a;
+    --raised: #141414;
+    --border: #262626;
+    --border-strong: #3a3a3a;
+    --text: #ededed;
+    --muted: #8f8f8f;
+    --ok: #2fbf71;
+    --warn: #f2a93b;
+    --fail: #f04848;
+    --route: #3b82f6;
+    --sans: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); }
+  body { font: 400 14px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
+  a { color: inherit; }
+  ::selection { background: #264d80; color: #fff; }
+  * { scrollbar-color: var(--border-strong) var(--bg); scrollbar-width: thin; }
+  input, textarea { caret-color: var(--text); }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 0 24px 48px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+
+  /* header */
+  header { border-bottom: 1px solid var(--border); }
+  header .bar { display: flex; align-items: center; gap: 16px; height: 64px; padding-top: 0; padding-bottom: 0; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px; letter-spacing: -0.01em; }
+  .brand svg { display: block; }
+  .crumb { color: var(--muted); }
+  .crumb b { color: var(--text); font-weight: 500; font-family: var(--mono); font-size: 13px; }
+  .spacer { flex: 1; }
+  .updated { color: var(--muted); font-size: 12px; font-family: var(--mono); }
+  .status { display: inline-flex; align-items: center; gap: 8px; padding: 4px 10px 4px 8px; border: 1px solid var(--border);
+            border-radius: 999px; font-size: 13px; font-weight: 500; white-space: nowrap; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
+  .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); }
+  .dot.fail { background: var(--fail); } .dot.route { background: var(--route); }
+  .stale { max-width: 1180px; margin: 0 auto; padding: 10px 24px; color: var(--warn); font-size: 13px;
+           border-bottom: 1px solid var(--border); }
+  .stale[hidden] { display: none; }
+  .stale-view .topo, .stale-view .grid { opacity: .55; }
+
+  /* page title */
+  .title { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; padding: 40px 0 24px; flex-wrap: wrap; }
+  h1 { margin: 0; font-size: 32px; line-height: 1.15; font-weight: 600; letter-spacing: -0.03em; }
+  .sub { margin: 6px 0 0; color: var(--muted); max-width: 60ch; }
+
+  /* topology */
+  .topo { border: 1px solid var(--border); border-radius: 12px; background: var(--surface); overflow: hidden; }
+  .topo svg { display: block; width: 100%; height: auto; max-height: 420px; }
+  .node rect { fill: var(--raised); stroke: var(--border-strong); stroke-width: 1; }
+  .node.off > rect { fill: transparent; stroke-dasharray: 4 4; }
+  .node .name { fill: var(--text); font: 500 15px var(--sans); }
+  .node .meta { fill: var(--muted); font: 400 12px var(--mono); }
+  .node .tag rect { fill: transparent; stroke: var(--border-strong); }
+  .node .tag text { fill: var(--muted); font: 500 11px var(--sans); }
+  .link { fill: none; stroke: var(--border-strong); stroke-width: 1.5; }
+  .link.idle { stroke-dasharray: 3 5; opacity: .6; }
+  .link.active { stroke: var(--route); stroke-width: 2; stroke-dasharray: 6 6; animation: flow 1.2s linear infinite; }
+  @keyframes flow { to { stroke-dashoffset: -24; } }
+  @media (prefers-reduced-motion: reduce) { .link.active { animation: none; stroke-dasharray: none; } }
+  .legend { display: flex; gap: 20px; padding: 12px 16px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; flex-wrap: wrap; align-items: center; }
+  .legend .group { display: inline-flex; align-items: center; gap: 14px; flex-wrap: wrap; min-width: 0; }
+  .legend .group + .group { padding-left: 20px; border-left: 1px solid var(--border); }
+  .legend .glabel { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+  .legend span { display: inline-flex; align-items: center; gap: 8px; }
+  .legend i { display: inline-block; width: 18px; height: 0; border-top: 2px dashed var(--route); }
+  .legend i.idle { border-top: 1.5px dotted var(--border-strong); }
+
+  /* panels */
+  .grid { display: grid; gap: 16px; margin-top: 16px; }
+  .g3 { grid-template-columns: 1fr 1.4fr 1fr; }
+  .g2 { grid-template-columns: 2fr 1fr; align-items: start; }
+  .g2.even { grid-template-columns: 1fr 1fr; }
+  section.panel { border: 1px solid var(--border); border-radius: 12px; background: var(--surface); padding: 20px; min-width: 0; }
+  h2 { margin: 0 0 4px; font-size: 14px; font-weight: 600; }
+  .hint { margin: 0 0 16px; color: var(--muted); font-size: 13px; }
+  .big { font-size: 20px; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+  .big small { font-size: 13px; color: var(--muted); font-weight: 400; margin-left: 4px; }
+  .stamp { color: var(--muted); font-family: var(--mono); font-size: 12px; margin-top: 2px; }
+  .blocks { display: flex; gap: 6px; margin: 12px 0 14px; }
+  .blocks span { flex: 1; height: 8px; border-radius: 2px; background: var(--raised); border: 1px solid var(--border); }
+  .blocks span.on { background: var(--fail); border-color: var(--fail); }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 0; font-size: 13px; }
+  dt { color: var(--muted); } dd { margin: 0; font-family: var(--mono); font-size: 12.5px; text-align: right; overflow-wrap: anywhere; }
+  .phases { display: flex; height: 10px; border-radius: 3px; overflow: hidden; background: var(--raised); margin: 14px 0 16px; }
+  .phases div { height: 100%; }
+  .p-detect { background: #6b6b6b; } .p-prov { background: var(--route); } .p-ready { background: var(--warn); } .p-dns { background: var(--ok); }
+  .plist { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; font-size: 13px; }
+  .plist div { display: flex; align-items: center; gap: 8px; }
+  .plist i { width: 8px; height: 8px; border-radius: 2px; flex: none; }
+  .plist b { margin-left: auto; font-family: var(--mono); font-weight: 400; font-size: 12.5px; }
+  .empty { color: var(--muted); font-size: 13px; margin: 12px 0 0; }
+  .ticks { display: grid; grid-template-columns: repeat(60, 1fr); gap: 2px; margin: 14px 0 12px; }
+  .ticks span { height: 14px; border-radius: 2px; background: var(--raised); }
+  .ticks span.ok { background: #1f6f45; } .ticks span.fail { background: var(--fail); }
+  .ticks span:focus-visible { outline: 2px solid var(--route); outline-offset: 1px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; font-weight: 500; color: var(--muted); padding: 0 12px 8px 0; border-bottom: 1px solid var(--border); }
+  td { padding: 10px 12px 10px 0; border-bottom: 1px solid var(--border); vertical-align: top; }
+  tr:last-child td { border-bottom: none; }
+  td.mono { font-family: var(--mono); font-size: 12.5px; white-space: nowrap; color: var(--muted); }
+  .scroll { overflow-x: auto; }
+  .mono { font-family: var(--mono); font-size: 12.5px; }
+
+  /* operator action */
+  .action-body { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+  .colabel { margin: 0 0 8px; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+  .ready { display: inline-flex; align-items: center; gap: 8px; margin-bottom: 14px; padding: 6px 10px; border: 1px solid var(--border);
+           border-radius: 6px; font-size: 13px; }
+  .ready.ok { color: var(--ok); border-color: #1f6f45; background: #0d1f16; }
+  .ready.wait { color: var(--warn); border-color: #6b4a1c; background: #1f170d; }
+  label { display: block; font-size: 13px; color: var(--muted); margin: 0 0 6px; }
+  input { width: 100%; height: 36px; padding: 0 12px; background: var(--bg); color: var(--text); border: 1px solid var(--border-strong);
+          border-radius: 6px; font: 400 13px var(--mono); }
+  .token-row { display: flex; gap: 8px; }
+  .token-row input { flex: 1; min-width: 0; }
+  .saved { margin: 6px 0 0; color: var(--muted); font-size: 12px; }
+  .saved[hidden] { display: none; }
+  button { height: 44px; padding: 0 16px; border-radius: 6px; border: 1px solid var(--text); background: var(--text);
+           color: #000; font: 500 14px var(--sans); cursor: pointer; }
+  .actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+  .actions button { margin-top: 0; }
+  button.confirm { background: var(--warn); border-color: var(--warn); }
+  button.ghost { width: auto; background: transparent; color: var(--muted); border-color: var(--border-strong); }
+  button.tiny { height: 28px; font-size: 12px; padding: 0 10px; }
+  button.busy { color: transparent; position: relative; }
+  button.busy::after { content: ""; position: absolute; width: 14px; height: 14px; border: 2px solid #000; border-top-color: transparent;
+                       border-radius: 50%; left: calc(50% - 7px); top: calc(50% - 7px); animation: spin .8s linear infinite; }
+  button:disabled { background: transparent; color: var(--muted); border-color: var(--border-strong); cursor: not-allowed; }
+  input:focus-visible, button:focus-visible { outline: 2px solid var(--route); outline-offset: 2px; }
+  .msg { margin: 12px 0 0; font-size: 13px; min-height: 20px; }
+  .msg.err { color: var(--fail); } .msg.ok { color: var(--ok); }
+  .steps { margin: 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
+  .steps li { margin: 6px 0; }
+
+  /* live sequence and blueprint */
+  .node.pending > rect { fill: transparent; stroke: var(--warn); stroke-dasharray: 5 4; animation: pulse 1.4s ease-in-out infinite; }
+  .node.fading { opacity: .45; }
+  @keyframes pulse { 50% { stroke-opacity: .35; } }
+  .link.switching { stroke: var(--warn); stroke-width: 2; stroke-dasharray: 6 6; animation: flow .8s linear infinite; }
+  .link.draining { stroke: var(--warn); stroke-width: 1.5; stroke-dasharray: 2 6; opacity: .7; animation: flow 2s linear infinite; }
+  .packet { fill: var(--route); }
+  .packet.warn { fill: var(--warn); }
+  .badge { font: 500 12px var(--sans); fill: var(--warn); }
+  @media (prefers-reduced-motion: reduce) { .link.switching, .link.draining, .node.pending > rect, button.busy::after { animation: none; } }
+  .seq { list-style: none; margin: 0; padding: 0; }
+  .seq li { display: grid; grid-template-columns: 22px 1fr auto; gap: 10px; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--border); }
+  .seq li:last-child { border-bottom: none; }
+  .seq .what { font-size: 13.5px; } .seq .what small { display: block; color: var(--muted); font-size: 12px; }
+  .seq .dur { font-family: var(--mono); font-size: 12.5px; color: var(--muted); }
+  .st { width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--border-strong); display: grid; place-items: center;
+        font-size: 10px; line-height: 1; color: #000; font-weight: 700; }
+  .st.run { border-color: var(--route); background: transparent; }
+  .st.run::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--route); }
+  .st.done { background: var(--ok); border-color: var(--ok); }
+  .st.fail { background: var(--fail); border-color: var(--fail); }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .run-label { margin-left: 6px; color: var(--route); font: 400 12px var(--mono); }
+  .bp { list-style: none; margin: 0; padding: 0; font-size: 13px; }
+  .bp li { display: grid; grid-template-columns: 22px auto 1fr; gap: 10px; align-items: start; padding: 8px 0; }
+  .bp li.child { padding-left: 26px; }
+  .bp .kind { font-family: var(--mono); font-size: 12px; color: var(--muted); min-width: 64px; }
+  .bp .res b { font-weight: 500; } .bp .res small { display: block; color: var(--muted); font-family: var(--mono); font-size: 12px; }
+  .bp-head { font-family: var(--mono); font-size: 12px; color: var(--muted); margin: -8px 0 10px; }
+  .bp-err { color: var(--fail); font-size: 13px; }
+
+  @media (max-width: 900px) { .g3, .g2, .g2.even, .action-body { grid-template-columns: 1fr; } }
+  @media (max-width: 560px) {
+    .wrap { padding: 0 16px 40px; } h1 { font-size: 26px; } .crumb { display: none; }
+    .updated { font-size: 11px; } .plist { grid-template-columns: 1fr; }
+    .topo svg { max-height: 360px; }
+    .legend { gap: 10px 14px; }
+    .legend .group + .group { padding-left: 0; border-left: none; }
+    button.tiny { white-space: nowrap; }
+    main.wrap { display: flex; flex-direction: column; }
+    .title { order: 0; } .action-wrap { order: 1; } .topo { order: 2; }
+    .grid.g2.even { order: 3; } .grid.g3 { order: 4; } section.panel:not(.action) { order: 5; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap bar">
+    <div class="brand">
+      <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><path d="M2 17 C6 5, 16 5, 20 17" fill="none" stroke="#ededed" stroke-width="2"/><path d="M6 17 C8.5 10, 13.5 10, 16 17" fill="none" stroke="#3b82f6" stroke-width="2"/></svg>
+      Bifrost
+    </div>
+    <span class="crumb">/ <b id="domain">–</b></span>
+    <span class="spacer"></span>
+    <span class="updated" id="updated">connecting…</span>
+    <span class="status" id="status"><span class="dot"></span><span id="statusText">Connecting</span></span>
+    <span class="sr-only" id="announce" role="status" aria-live="polite"></span>
+  </div>
+</header>
+<div class="stale" id="stale" hidden>Showing last known state from <span id="staleTime">–</span>. Live status is unknown.</div>
+
+<main class="wrap">
+  <div class="title">
+    <div>
+      <h1 id="headline">Waiting for the orchestrator</h1>
+      <p class="sub" id="subline">The page updates every 2 seconds.</p>
+    </div>
+  </div>
+
+  <div class="topo" role="img" aria-label="Current traffic route">
+    <svg id="topo" viewBox="0 0 960 340"></svg>
+    <div class="legend">
+      <span class="group"><span class="glabel">Route</span>
+        <span><i></i> In use</span>
+        <span><i class="idle"></i> Standby</span>
+      </span>
+      <span class="group"><span class="glabel">Health</span>
+        <span><span class="dot ok"></span> Healthy</span>
+        <span><span class="dot fail"></span> Failing</span>
+        <span><span class="dot"></span> Unknown</span>
+        <span><span class="dot route"></span> On backup</span>
+      </span>
+      <button type="button" class="ghost tiny" id="copyDns">Copy DNS target</button>
+    </div>
+  </div>
+
+  <div class="grid action-wrap" style="margin-top:16px">
+    <section class="panel action">
+      <h2>Return to primary</h2>
+      <p class="hint" id="fbHint">Available after a failover, when AWS works again.</p>
+      <div class="action-body">
+        <div>
+          <span class="ready wait" id="readyBadge">Checking primary…</span>
+          <form id="fbForm" novalidate>
+            <label for="token">Operator token</label>
+            <div class="token-row">
+              <input id="token" type="password" autocomplete="current-password" placeholder="UI_TOKEN">
+              <button type="button" class="ghost" id="clearToken">Clear</button>
+            </div>
+            <p class="saved" id="savedToken" hidden>Saved token in use</p>
+            <div class="actions">
+              <button id="fbBtn" type="submit" disabled>Return traffic to primary</button>
+              <button id="fbCancel" type="button" class="ghost" hidden>Cancel</button>
+            </div>
+            <p class="msg" id="fbMsg" role="status" aria-live="polite"></p>
+          </form>
+        </div>
+        <div>
+          <p class="colabel">This will</p>
+          <ol class="steps" id="fbSteps"></ol>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div class="grid g2 even">
+    <section class="panel">
+      <h2 id="seqTitle">Failover sequence</h2>
+      <p class="hint" id="seqHint">Starts automatically after the failure threshold is reached.</p>
+      <ol class="seq" id="seq"></ol>
+    </section>
+    <section class="panel">
+      <h2>Backup blueprint</h2>
+      <p class="hint">What OpenTofu creates on OVHcloud during a failover, from <span class="mono">tofu plan</span> (a preview of infrastructure changes).</p>
+      <div id="bp"><p class="empty">Waiting for the plan…</p></div>
+    </section>
+  </div>
+
+  <div class="grid g3">
+    <section class="panel">
+      <h2>Failure detection</h2>
+      <p class="hint" id="detHint">Current consecutive failed checks before failover starts.</p>
+      <div class="big" id="failCount">0<small>/ 3 failed checks</small></div>
+      <div class="blocks" id="blocks"></div>
+      <dl>
+        <dt>Check interval</dt><dd id="interval">–</dd>
+        <dt>Last check</dt><dd id="lastCheck">–</dd>
+        <dt>First failure</dt><dd id="firstFail">–</dd>
+      </dl>
+    </section>
+
+    <section class="panel">
+      <h2>Last failover</h2>
+      <p class="hint" id="foHint">Total time from the first failed check until traffic moved to the backup.</p>
+      <div id="foBody"><p class="empty">No failover has happened yet. Failovers will appear here with their timings.</p></div>
+    </section>
+
+    <section class="panel">
+      <h2>Primary checks</h2>
+      <p class="hint">Last 60 health checks, newest on the right. Focus a cell for its exact time and result.</p>
+      <div class="ticks" id="ticks"></div>
+      <dl>
+        <dt>Successful</dt><dd id="okRate">–</dd>
+        <dt>Avg response</dt><dd id="avgMs">–</dd>
+      </dl>
+    </section>
+  </div>
+
+  <section class="panel" style="margin-top:16px">
+    <h2>Events</h2>
+    <p class="hint">Completed failovers and returns to the primary.</p>
+    <div class="scroll"><table>
+      <thead><tr><th>Time</th><th>Event</th><th>Details</th></tr></thead>
+      <tbody id="events"><tr><td colspan="3" class="empty">No events yet. Completed failovers and returns are logged here.</td></tr></tbody>
+    </table></div>
+    <button type="button" class="ghost tiny" id="moreEvents" hidden style="margin-top:12px">Show older events</button>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const MODE = {
+  monitoring:           { dot: "ok",    label: "Monitoring",            head: "Primary is serving traffic" },
+  failover_in_progress: { dot: "warn",  label: "Failover in progress",  head: "Moving traffic to the backup" },
+  failed_over:          { dot: "route", label: "Serving from backup",   head: "Backup is serving traffic" },
+  failback_in_progress: { dot: "warn",  label: "Returning to primary",  head: "Moving traffic back to AWS" },
+  unknown:              { dot: "",      label: "Status unknown",        head: "Status unavailable" },
+};
+const FAILBACK_STEPS = [
+  ["Check primary", "AWS must answer its health check"],
+  ["DNS back to AWS", "Cloudflare A record"],
+  ["Drain clients", "wait for cached DNS answers"],
+  ["Remove backup", "tofu destroy"],
+];
+const PHASE_LABELS = {
+  checking: "Checking primary", primary: "Checking primary", dns: "Updating DNS", updating: "Updating DNS",
+  draining: "Draining clients", drain: "Draining clients", removing: "Removing backup", remove: "Removing backup",
+  ready: "Backup ready", switching: "Switching DNS", creating: "Creating backup", booting: "Booting backup",
+};
+const EVENT_LABELS = {
+  FAILOVER_COMPLETED: "Failover", FAILBACK_COMPLETED: "Return to primary",
+  FAILOVER_STARTED: "Failover started", FAILBACK_STARTED: "Return started", DETECTION: "Failure detected",
+};
+let last = null, lastOk = 0, armed = null, pending = false, lastMode = null, announcedMode = null, showAllEvents = false;
+let reduceMotion = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+const fmtTime = (iso) => iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }) : "–";
+const fmtStamp = (iso) => iso ? new Date(iso).toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }) : "–";
+const fmtSec = (s) => (s == null ? "–" : (s >= 60 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${(+s).toFixed(1)} s`));
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const stateDot = (up) => (up === true ? "ok" : up === false ? "fail" : "");
+const phaseLabel = (p) => p ? (PHASE_LABELS[String(p).toLowerCase().split(".")[0]] || "") : "";
+const eventLabel = (e) => EVENT_LABELS[e] || "System event";
+const announce = (text) => { const el = $("announce"); el.textContent = ""; requestAnimationFrame(() => { el.textContent = text; }); };
+const paint = (id, html) => { const el = $(id); if (el._painted === html) return; el._painted = html; el.innerHTML = html; };
+
+function normalize(src) {
+  const s = src && typeof src === "object" ? src : {};
+  return {
+    ...s,
+    mode: typeof s.mode === "string" ? s.mode : "unknown",
+    backup: s.backup && typeof s.backup === "object" ? s.backup : {},
+    dns: s.dns && typeof s.dns === "object" ? s.dns : {},
+    primary: s.primary && typeof s.primary === "object" ? s.primary : {},
+    plan: s.plan && typeof s.plan === "object" ? s.plan : {},
+    resources: s.resources && typeof s.resources === "object" ? s.resources : {},
+    history: Array.isArray(s.history) ? s.history : [],
+    events: Array.isArray(s.events) ? s.events : [],
+    actions_enabled: s.actions_enabled === true,
+  };
+}
+
+function primaryReadiness(s) {
+  const check = s.history.length ? s.history[s.history.length - 1] : null;
+  const healthy = s.primary.up === true && (!check || check.ok === true);
+  return {
+    healthy,
+    check,
+    label: healthy ? "Primary healthy — safe to return"
+      : s.primary.up === true ? "Waiting for a successful primary check" : "Primary unhealthy — wait",
+  };
+}
+
+function node(x, y, w, name, tag, meta, dot, cls, title) {
+  const h = 74, tw = Math.min(130, tag.length * 6.6 + 16);
+  return `<g class="node${cls ? " " + cls : ""}" transform="translate(${x - w / 2},${y - h / 2})">
+    <title>${esc(title || `${name}, ${meta}`)}</title>
+    <rect width="${w}" height="${h}" rx="10"/>
+    <circle cx="20" cy="26" r="4.5" fill="${dot ? `var(--${dot})` : "var(--muted)"}"/>
+    <text class="name" x="34" y="31">${esc(name)}</text>
+    <g class="tag" transform="translate(${w - tw - 12},14)"><rect width="${tw}" height="22" rx="11"/><text x="8" y="15">${esc(tag)}</text></g>
+    <text class="meta" x="20" y="57">${esc(meta)}</text></g>`;
+}
+
+let topoKey = "";
+function backupStage(s) {
+  return (s.backup && s.backup.stage) || (s.mode === "failed_over" ? "active" : "none");
+}
+
+function drawTopology(s) {
+  const stage = backupStage(s);
+  const toBackup = !!s.backup.ip && s.dns.target === s.backup.ip;
+  const narrow = window.innerWidth < 560;
+  const key = [stage, toBackup, s.primary.up, s.backup.up, s.backup.ip, s.dns.target, s.dns.domain,
+               s.dns.ttl, s.primary.endpoint, s.clients && s.clients.up, s.dns.healthy, narrow, s.mode].join("|");
+  if (key === topoKey) return;
+  topoKey = key;
+  let C, F, A, H, toA, toH, cToF;
+  if (narrow) {
+    $("topo").setAttribute("viewBox", "0 0 360 500");
+    C = [170, 50]; F = [170, 160]; A = [170, 290]; H = [170, 430];
+    toA = `M${F[0]},${F[1] + 37} L${A[0]},${A[1] - 37}`;
+    toH = `M${F[0] + 150},${F[1]} C${F[0] + 185},${F[1]} ${H[0] + 185},${H[1]} ${H[0] + 150},${H[1]}`;
+  } else {
+    $("topo").setAttribute("viewBox", "0 0 960 340");
+    C = [480, 56]; F = [480, 168]; A = [215, 282]; H = [745, 282];
+    const curve = (p, q) => `M${p[0]},${p[1] + 37} C${p[0]},${p[1] + 80} ${q[0]},${q[1] - 80} ${q[0]},${q[1] - 37}`;
+    toA = curve(F, A); toH = curve(F, H);
+  }
+  cToF = `M${C[0]},${C[1] + 37} L${F[0]},${F[1] - 37}`;
+  const switching = stage === "switching", draining = stage === "draining";
+  const aClass = toBackup ? "idle" : "active";
+  const hClass = switching ? "switching" : draining ? "draining" : toBackup ? "active" : "idle";
+  const activePath = toBackup ? toH : toA;
+  const route = activePath.replace(/^M/, "L");
+  const packets = reduceMotion ? "" : [0, 0.55, 1.1].map((d) =>
+    `<circle r="3.5" class="packet${switching ? " warn" : ""}"><animateMotion dur="1.8s" begin="${d}s" repeatCount="indefinite" path="${cToF} ${route}"/></circle>`).join("");
+  const plan = s.plan.resources || [];
+  const server = plan.find((r) => r.type === "ovh_cloud_project_instance");
+  const blueprint = server ? String(server.details).replace(" · cloud-init", "") : "created on failover";
+  const B = {
+    none:      { meta: `planned: ${blueprint}`, dot: "", cls: "off" },
+    creating:  { meta: "creating with OpenTofu…", dot: "warn", cls: "pending" },
+    booting:   { meta: `${s.backup.ip} · cloud-init booting`, dot: "warn", cls: "" },
+    ready:     { meta: `${s.backup.ip} · ready`, dot: "ok", cls: "" },
+    switching: { meta: `${s.backup.ip} · DNS switching`, dot: "ok", cls: "" },
+    active:    { meta: `${s.backup.ip}`, dot: stateDot(s.backup.up) || "ok", cls: "" },
+    draining:  { meta: `${s.backup.ip} · draining clients`, dot: "warn", cls: "" },
+    removing:  { meta: "removing with OpenTofu…", dot: "warn", cls: "pending fading" },
+  }[stage] || { meta: s.backup.ip || "–", dot: "", cls: "off" };
+  if (s.backup.up === false) B.dot = "fail";
+  const badge = switching ? `<text class="badge" x="${narrow ? 200 : 620}" y="${narrow ? 230 : 214}">switching DNS…</text>`
+               : draining ? `<text class="badge" x="${narrow ? 200 : 620}" y="${narrow ? 230 : 214}">draining…</text>` : "";
+  paint("topo", `
+    <path class="link active" d="${cToF}"/>
+    <path class="link ${aClass}" d="${toA}"/>
+    <path class="link ${hClass}" d="${toH}"/>
+    ${packets}${badge}
+    ${node(...C, narrow ? 300 : 250, "Clients", "traffic", `${s.dns.domain}`, stateDot(s.clients && s.clients.up), "", `Clients, ${stateDot(s.clients && s.clients.up) === "ok" ? "healthy" : "unknown"}`)}
+    ${node(...F, 300, "Cloudflare DNS", "A record", `→ ${s.dns.target || "unknown"}   TTL ${s.dns.ttl == null ? "–" : s.dns.ttl} s`, stateDot(s.dns.healthy), "", `Cloudflare A record pointing to ${s.dns.target || "unknown"}`)}
+    ${node(...A, 300, "Primary", "AWS", s.primary.ip || s.primary.endpoint || "–", s.mode === "failed_over" ? "fail" : stateDot(s.primary.up), "", `Primary AWS, ${stateDot(s.primary.up) === "ok" ? "healthy" : stateDot(s.primary.up) === "fail" ? "failing" : "unknown"}`)}
+    ${node(...H, 300, "Backup", "OVHcloud", B.meta, B.dot, B.cls, `Backup OVHcloud, ${B.meta}`)}`);
+  const target = toBackup ? "Backup OVHcloud" : "Primary AWS";
+  const primary = stateDot(s.primary.up) === "ok" ? "healthy" : stateDot(s.primary.up) === "fail" ? "failing" : "unknown";
+  $("topo").closest(".topo").setAttribute("aria-label",
+    `Traffic from clients through Cloudflare to ${target}. Primary is ${primary}. DNS target ${s.dns.target || "unknown"}, TTL ${s.dns.ttl == null ? "unknown" : s.dns.ttl} seconds.`);
+}
+
+const ICONS = { pending: "", run: "", done: "✓", fail: "✕" };
+const step = (st, what, sub, dur) =>
+  `<li><span class="st ${st}" aria-label="${st === "done" ? "complete" : st === "run" ? "running" : st === "fail" ? "failed" : "pending"}">${ICONS[st] || ""}</span><span class="what">${esc(what)}${st === "run" ? '<span class="run-label">running</span>' : ""}<small>${esc(sub)}</small></span><span class="dur">${esc(dur || "")}</span></li>`;
+
+function renderSequence(s) {
+  const stage = backupStage(s), f = s.last_failover, n = s.consecutive_failures, t = s.failure_threshold;
+  if (s.mode === "failback_in_progress") {
+    const cur = Math.max(0, FAILBACK_STEPS.findIndex((p) => phaseLabel(s.phase).startsWith(p[0])));
+    $("seqTitle").textContent = "Return to primary";
+    $("seqHint").textContent = "Started by the operator.";
+    paint("seq", FAILBACK_STEPS.map((x, i) => step(i < cur ? "done" : i === cur ? "run" : "pending", x[0], x[1])).join(""));
+    return;
+  }
+  $("seqTitle").textContent = "Failover sequence";
+  const done = s.mode === "failed_over" && f;
+  const idx = s.mode === "failover_in_progress" ? ({ creating: 1, booting: 2, ready: 3, switching: 3 }[stage] ?? 1) : done ? 4 : (n ? 0 : -1);
+  const detect = f && f.first_failure_at && f.detected_at ? (new Date(f.detected_at) - new Date(f.first_failure_at)) / 1000 : null;
+  const rows = [["Detection", `${n}/${t} failed checks`, done ? fmtSec(detect) : ""],
+                ["Provisioning", "OpenTofu creates the server (cloud-init sets the firewall)", done ? fmtSec(f.provision_seconds) : ""],
+                ["Backup ready", "cloud-init, waiting for /health", done ? fmtSec(f.backup_ready_seconds) : ""],
+                ["DNS switch", "Cloudflare A record → backup", done ? fmtSec(f.dns_update_seconds) : ""]];
+  $("seqHint").textContent = done ? `Completed in ${fmtSec(f.sequence_seconds)} at ${fmtStamp(f.timestamp)}.`
+    : s.mode === "failover_in_progress" ? "Running now." : `Starts automatically after ${t} failed checks in a row.`;
+  paint("seq", rows.map((r, i) => step(i < idx ? "done" : i === idx ? "run" : "pending", r[0], r[1], r[2])).join(""));
+}
+
+function renderBlueprint(s) {
+  const plan = s.plan || {}, res = s.resources || {};
+  if (!plan.ok) {
+    paint("bp", `<p class="bp-err">No blueprint: ${esc(plan.error || "tofu plan has not run")}</p>
+      <p class="empty">Run <span class="mono">bifrostctl config check</span> on the control node to validate the configuration, then retry.</p>`);
+    return;
+  }
+  const items = plan.resources || [];
+  const creates = items.filter((r) => r.action === "create").length;
+  const map = { planned: "pending", creating: "run", destroying: "run", created: "done", destroyed: "pending", failed: "fail" };
+  const stage = backupStage(s);
+  const health = { booting: "run", ready: "done", switching: "done", active: "done", draining: "done" }[stage] || "pending";
+  let html = `<div class="bp-head">tofu plan ${fmtStamp(plan.generated_at)} · ${creates} to create · ${items.length - creates} existing</div><ul class="bp">`;
+  for (const r of items) {
+    const st = map[res[r.address] || (r.action === "exists" ? "created" : "planned")] || "pending";
+    html += `<li><span class="st ${st}" aria-label="${st === "done" ? "complete" : st === "run" ? "running" : st === "fail" ? "failed" : "pending"}">${ICONS[st] || ""}</span><span class="kind">${esc(String(r.type).replace("ovh_cloud_project_", ""))}</span>
+             <span class="res"><b>${esc(r.name)}</b><small>${esc(r.details)}</small></span></li>`;
+    if (r.type === "ovh_cloud_project_instance")
+      html += `<li class="child"><span class="st ${health}" aria-label="${health === "done" ? "complete" : health === "run" ? "running" : "pending"}">${ICONS[health] || ""}</span><span class="kind">health</span>
+               <span class="res"><b>/health</b><small>ready for traffic</small></span></li>`;
+  }
+  paint("bp", html + "</ul>");
+}
+
+function render(s) {
+  const m = MODE[s.mode] || MODE.unknown;
+  $("domain").textContent = s.dns.domain || "–";
+  $("status").querySelector(".dot").className = `dot ${m.dot}`;
+  $("statusText").textContent = m.label;
+  $("headline").textContent = m.head;
+  const phase = phaseLabel(s.phase);
+  $("subline").textContent = phase ? `Current step: ${phase}.` :
+    s.mode === "monitoring" ? `Checking ${s.primary.endpoint || "the primary"} every ${s.check_interval_sec} s.` :
+    s.mode === "failed_over" ? `${s.dns.domain || "The domain"} points to ${s.backup.ip || "the backup"}. The primary is no longer checked.` : "";
+  if (s.mode !== announcedMode) {
+    if (announcedMode !== null) announce(`State changed to ${m.label}.`);
+    announcedMode = s.mode;
+  }
+  drawTopology(s);
+  renderSequence(s);
+  renderBlueprint(s);
+
+  const n = s.consecutive_failures, t = s.failure_threshold;
+  $("failCount").innerHTML = `${n}<small>/ ${t} failed checks</small>`;
+  paint("blocks", Array.from({ length: t }, (_, i) => `<span class="${i < n ? "on" : ""}"></span>`).join(""));
+  $("interval").textContent = `${s.check_interval_sec} s`;
+  const h = s.history, lc = h[h.length - 1];
+  $("lastCheck").textContent = lc ? `${lc.ok ? "OK" : "failed"}, ${lc.ms} ms, ${fmtTime(lc.t)}` : "–";
+  const firstFail = s.first_failure_at || (s.last_failover && s.last_failover.first_failure_at);
+  $("firstFail").textContent = firstFail ? fmtStamp(firstFail) : "–";
+
+  const ticks = h.slice(-60), pad = 60 - ticks.length;
+  paint("ticks", "<span></span>".repeat(pad) + ticks.map((c) =>
+    `<span class="${c.ok ? "ok" : "fail"}" tabindex="0" title="${fmtStamp(c.t)} · ${c.ms} ms" aria-label="${fmtStamp(c.t)}, ${c.ok ? "OK" : "failed"}, ${c.ms} milliseconds"></span>`).join(""));
+  const ok = ticks.filter((c) => c.ok);
+  $("okRate").textContent = ticks.length ? `${ok.length} of ${ticks.length}` : "–";
+  $("avgMs").textContent = ok.length ? `${Math.round(ok.reduce((a, c) => a + c.ms, 0) / ok.length)} ms` : "–";
+
+  const f = s.last_failover;
+  if (f) {
+    const detect = f.first_failure_at && f.detected_at ? (new Date(f.detected_at) - new Date(f.first_failure_at)) / 1000 : 0;
+    const parts = [["p-detect", "Detection", detect], ["p-prov", "Provisioning", f.provision_seconds],
+                   ["p-ready", "Backup ready", f.backup_ready_seconds], ["p-dns", "DNS update", f.dns_update_seconds]];
+    const total = parts.reduce((a, p) => a + (p[2] || 0), 0) || 1;
+    paint("foBody", `<div class="big">${fmtSec(f.sequence_seconds)}</div>
+      <div class="stamp">at ${fmtStamp(f.timestamp)}</div>
+      <div class="phases">${parts.map((p) => `<div class="${p[0]}" style="width:${(100 * (p[2] || 0)) / total}%"></div>`).join("")}</div>
+      <div class="plist">${parts.map((p) => `<div><i class="${p[0]}"></i>${p[1]}<b>${fmtSec(p[2])}</b></div>`).join("")}</div>`);
+  } else {
+    paint("foBody", `<p class="empty">No failover has happened yet. Failovers will appear here with their timings.</p>`);
+  }
+
+  const ev = [...s.events].reverse();
+  const shown = showAllEvents ? ev : ev.slice(0, 5);
+  paint("events", shown.length ? shown.map((e) => {
+    const d = e.event === "FAILOVER_COMPLETED" ? `to ${e.backup_ip} in ${fmtSec(e.sequence_seconds)}`
+            : e.event === "FAILBACK_COMPLETED" ? `to ${e.primary_ip} in ${fmtSec(e.failback_seconds)}${e.backup_destroyed ? ", backup removed" : ", backup NOT removed"}` : "";
+    return `<tr><td class="mono">${esc(fmtStamp(e.timestamp))}</td><td>${esc(eventLabel(e.event))}</td><td>${esc(d)}</td></tr>`;
+  }).join("") : `<tr><td colspan="3" class="empty">No events yet. Completed failovers and returns are logged here.</td></tr>`);
+  $("moreEvents").hidden = ev.length <= 5;
+  $("moreEvents").textContent = showAllEvents ? "Show fewer events" : `Show older events (${ev.length - 5})`;
+
+  paint("fbSteps", FAILBACK_STEPS.map((x) => `<li>${esc(x[0])} — ${esc(x[1])}</li>`).join(""));
+}
+
+function disarm() {
+  if (armed) { clearTimeout(armed); armed = null; }
+  const btn = $("fbBtn");
+  btn.textContent = "Return traffic to primary";
+  btn.classList.remove("confirm", "busy");
+  btn.removeAttribute("aria-pressed");
+  $("fbCancel").hidden = true;
+}
+
+function updateFailbackState(s) {
+  if (!s) return;
+  if (armed && (lastMode !== null && lastMode !== s.mode)) disarm();
+  const ready = primaryReadiness(s);
+  const badge = $("readyBadge");
+  badge.textContent = ready.label;
+  badge.className = "ready " + (ready.healthy ? "ok" : "wait");
+  if (armed && (!ready.healthy || s.mode !== "failed_over")) disarm();
+  $("fbCancel").hidden = !armed;
+  if (!s.actions_enabled) {
+    $("token").disabled = true;
+    $("fbBtn").disabled = true;
+    $("fbHint").textContent = "Operator actions are off. Start the orchestrator with UI_TOKEN to enable them.";
+    return;
+  }
+  $("token").disabled = false;
+  const tokenOk = $("token").value.trim().length > 0;
+  const canAct = s.mode === "failed_over" && ready.healthy;
+  $("fbBtn").disabled = pending ? true : armed ? false : !(canAct && tokenOk);
+  $("fbHint").textContent = !canAct
+    ? (!ready.healthy ? `Primary still failing — last check ${fmtTime(ready.check && ready.check.t)}.` : "Available after a failover, when AWS works again.")
+    : "AWS can take traffic again once its health check passes.";
+}
+
+async function poll() {
+  try {
+    const r = await fetch("/api/status", { cache: "no-store" });
+    if (!r.ok) throw new Error(r.status);
+    last = normalize(await r.json());
+    lastOk = Date.now();
+    $("stale").hidden = true;
+    document.body.classList.remove("stale-view");
+    try { render(last); }
+    catch (e) {
+      console.error("Render failed", e);
+      $("status").querySelector(".dot").className = "dot fail";
+      $("statusText").textContent = "Data incomplete";
+      $("headline").textContent = "Some status fields are missing";
+      $("subline").textContent = `The orchestrator returned an incomplete response (${e.message}).`;
+    }
+    if (lastMode !== null && lastMode !== last.mode) disarm();
+    lastMode = last.mode;
+    updateFailbackState(last);
+  } catch (e) {
+    $("status").querySelector(".dot").className = "dot fail";
+    $("statusText").textContent = "Orchestrator unreachable";
+    $("headline").textContent = "Status unknown";
+    $("subline").textContent = "Showing the last known state. No live data right now.";
+    $("staleTime").textContent = lastOk ? fmtStamp(new Date(lastOk).toISOString()) : "never";
+    $("stale").hidden = false;
+    document.body.classList.add("stale-view");
+  }
+}
+setInterval(() => { $("updated").textContent = lastOk ? `updated ${Math.round((Date.now() - lastOk) / 1000)}s ago` : "connecting…"; }, 1000);
+
+let savedToken = "";
+try { savedToken = sessionStorage.getItem("bifrost-token") || ""; } catch (e) {}
+$("token").value = savedToken;
+$("savedToken").hidden = !savedToken;
+$("token").addEventListener("input", () => {
+  try { sessionStorage.setItem("bifrost-token", $("token").value); } catch (e) {}
+  $("savedToken").hidden = !$("token").value;
+  updateFailbackState(last);
+});
+$("clearToken").addEventListener("click", () => {
+  $("token").value = "";
+  try { sessionStorage.removeItem("bifrost-token"); } catch (e) {}
+  $("savedToken").hidden = true;
+  updateFailbackState(last);
+});
+$("moreEvents").addEventListener("click", () => { showAllEvents = !showAllEvents; if (last) render(last); });
+$("copyDns").addEventListener("click", async () => {
+  if (!last) return;
+  try { await navigator.clipboard.writeText(last.dns.target || ""); announce("DNS target copied."); }
+  catch (e) { announce("Copy failed. Select the value on the Cloudflare node."); }
+});
+$("fbCancel").addEventListener("click", () => {
+  disarm();
+  $("fbMsg").className = "msg";
+  $("fbMsg").textContent = "Cancelled. No traffic was moved.";
+  announce("Action cancelled.");
+  updateFailbackState(last);
+});
+
+$("fbForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const btn = $("fbBtn"), msg = $("fbMsg");
+  if (pending || !last) return;
+  if (!armed) {
+    btn.textContent = "Confirm: move traffic to AWS";
+    btn.classList.add("confirm");
+    btn.setAttribute("aria-pressed", "true");
+    $("fbCancel").hidden = false;
+    msg.className = "msg";
+    msg.textContent = "Armed. Confirming will move live traffic to AWS. Press Escape to cancel.";
+    announce("Armed. Confirming will move live traffic to AWS. Press Escape to cancel.");
+    armed = setTimeout(() => { disarm(); msg.textContent = "Confirmation timed out. Nothing was changed."; updateFailbackState(last); }, 5000);
+    return;
+  }
+  disarm();
+  pending = true;
+  btn.disabled = true;
+  btn.classList.add("busy");
+  btn.textContent = "Returning traffic…";
+  msg.className = "msg";
+  msg.textContent = "Sending request…";
+  try {
+    const r = await fetch("/api/failback", { method: "POST", headers: { "X-Bifrost-Token": $("token").value } });
+    let data = {};
+    try { data = await r.json(); } catch (err) {}
+    if (!r.ok || !data.ok) {
+      msg.className = "msg err";
+      msg.textContent = data.message || `Request failed (HTTP ${r.status}). Check the orchestrator logs.`;
+    } else {
+      msg.className = "msg ok";
+      msg.textContent = "Return to primary started. Progress is shown in the sequence panel above.";
+    }
+  } catch (err) {
+    msg.className = "msg err";
+    msg.textContent = "Request did not reach the orchestrator — outcome unknown. Check Events before retrying.";
+  } finally {
+    pending = false;
+    btn.classList.remove("busy");
+    btn.textContent = "Return traffic to primary";
+  }
+  poll();
+});
+
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && armed) { $("fbCancel").click(); return; }
+  if (e.target instanceof Element && e.target.closest("input, textarea, [contenteditable]")) return;
+  if (e.key.toLowerCase() === "a" && !$("fbBtn").disabled) $("fbBtn").click();
+  if (e.key.toLowerCase() === "c") $("copyDns").click();
+});
+
+if (window.matchMedia) {
+  const mq = matchMedia("(prefers-reduced-motion: reduce)");
+  if (mq.addEventListener) mq.addEventListener("change", (e) => { reduceMotion = e.matches; topoKey = ""; if (last) drawTopology(last); });
+}
+
+poll(); setInterval(poll, 2000);
+window.addEventListener("resize", () => { if (last) { topoKey = ""; drawTopology(last); } });
+</script>
+</body>
+</html>

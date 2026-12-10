@@ -1,0 +1,75 @@
+{
+ "format_version": "1.2",
+ "terraform_version": "1.12.13",
+ "variables": {
+  "service_name": {
+   "value": "0123456789abcdef0123456789abcdef"
+  },
+  "region": {
+   "value": "GRA11"
+  },
+  "flavor_name": {
+   "value": "b3-8"
+  },
+  "image_name": {
+   "value": "Ubuntu 24.04"
+  },
+  "ssh_public_key": {
+   "value": ""
+  }
+ },
+ "resource_changes": [
+  {
+   "address": "ovh_cloud_project_instance.bifrost_backup",
+   "mode": "managed",
+   "type": "ovh_cloud_project_instance",
+   "name": "bifrost_backup",
+   "provider_name": "registry.opentofu.org/ovh/ovh",
+   "change": {
+    "actions": [
+     "create"
+    ],
+    "before": null,
+    "after": {
+     "addresses": null,
+     "attached_volumes": null,
+     "availability_zone": null,
+     "billing_period": "hourly",
+     "bulk": null,
+     "flavor_id": null,
+     "flavor_name": null,
+     "id": null,
+     "image_id": null,
+     "name": "bifrost-backup",
+     "region": "GRA11",
+     "service_name": "0123456789abcdef0123456789abcdef",
+     "status": null,
+     "task_state": null,
+     "user_data": "#cloud-config\n# (cloud-init/init.yaml)\n",
+     "auto_backup": [],
+     "boot_from": [
+      {
+       "image_id": "66666666-7777-8888-9999-000000000000",
+       "volume_id": null
+      }
+     ],
+     "flavor": [
+      {
+       "flavor_id": "11111111-2222-3333-4444-555555555555"
+      }
+     ],
+     "group": [],
+     "network": [
+      {
+       "public": true,
+       "private": []
+      }
+     ],
+     "ssh_key": [],
+     "ssh_key_create": [],
+     "timeouts": []
+    }
+   }
+  }
+ ]
+}
