@@ -1,5 +1,5 @@
 # Image of the Bifrost orchestrator: Python + OpenTofu + the orchestrator code, MCP package, and bifrostctl CLI.
-FROM python:3.12-slim
+FROM python:3.15-slim
 
 ARG TOFU_VERSION=1.10.7
 ARG TARGETARCH=amd64
