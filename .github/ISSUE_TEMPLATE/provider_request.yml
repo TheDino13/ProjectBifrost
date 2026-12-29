@@ -1,0 +1,44 @@
+name: Provider request
+description: Request a new OpenTofu compute backup provider or pluggable DNS provider.
+title: "[Provider]: "
+labels: ["provider", "enhancement"]
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Provider type
+      options:
+        - Compute backup provider (OpenTofu module under tofu/providers/)
+        - DNS provider (orchestrator/dns_providers.py)
+        - Notification channel (orchestrator/notifications.py)
+    validations:
+      required: true
+
+  - type: input
+    id: provider_name
+    attributes:
+      label: Provider name
+      placeholder: "e.g., Exoscale, Oracle Cloud (OCI), Bunny DNS, Namecheap"
+    validations:
+      required: true
+
+  - type: input
+    id: docs_url
+    attributes:
+      label: OpenTofu provider or API documentation URL
+      placeholder: "https://registry.opentofu.org/providers/..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: requirements
+    attributes:
+      label: Notes on authentication, cloud-init, and firewall support
+      description: Mention standard env vars, cloud-init/user_data support, and whether the provider offers a cloud firewall.
+
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contribution
+      options:
+        - label: I am willing to help test or submit a PR for this provider.

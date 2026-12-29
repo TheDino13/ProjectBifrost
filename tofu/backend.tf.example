@@ -1,0 +1,36 @@
+# Optional Remote OpenTofu State Backend (recommended for production and Kubernetes)
+#
+# Copy this file as `backend.tf` into your active provider directory (e.g. tofu/providers/hetzner/backend.tf)
+# and uncomment ONE backend block. Never store state inside the primary cloud you are protecting!
+
+# --- S3-compatible object storage (Cloudflare R2, MinIO, Backblaze B2, Scaleway Object Storage) ---
+# terraform {
+#   backend "s3" {
+#     bucket                      = "bifrost-tofu-state"
+#     key                         = "failover/terraform.tfstate"
+#     region                      = "auto"
+#     endpoints                   = { s3 = "https://<account-id>.r2.cloudflarestorage.com" }
+#     skip_credentials_validation = true
+#     skip_metadata_api_check     = true
+#     skip_region_validation      = true
+#     skip_requesting_account_id  = true
+#     use_path_style              = true
+#   }
+# }
+
+# --- Google Cloud Storage ---
+# terraform {
+#   backend "gcs" {
+#     bucket = "bifrost-tofu-state"
+#     prefix = "failover"
+#   }
+# }
+
+# --- HTTP Backend (GitLab, self-hosted state server) ---
+# terraform {
+#   backend "http" {
+#     address        = "https://state.example.com/bifrost"
+#     lock_address   = "https://state.example.com/bifrost/lock"
+#     unlock_address = "https://state.example.com/bifrost/lock"
+#   }
+# }

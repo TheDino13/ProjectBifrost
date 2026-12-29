@@ -1,0 +1,174 @@
+# Default values for Project Bifrost Helm chart.
+#
+# IMPORTANT — SINGLETON ORCHESTRATOR (SPLIT-BRAIN PROTECTION):
+# `replicaCount` is intentionally NOT exposed here. templates/deployment.yaml
+# hardcodes `replicas: 1` and `strategy.type: Recreate` because running two
+# orchestrator pods concurrently would cause split-brain OpenTofu applies and
+# conflicting DNS mutations.
+
+nameOverride: ""
+fullnameOverride: ""
+
+image:
+  repository: bifrost-orchestrator
+  # Defaults to Chart.appVersion when empty
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+podAnnotations: {}
+podLabels: {}
+
+podSecurityContext: {}
+securityContext: {}
+
+# Multi-cloud provider selection
+providers:
+  # Display label for your primary environment (AWS, GCP, On-Prem, etc.)
+  primary: "AWS"
+  # Backup compute provider (auto-selects /app/tofu/providers/<backup>):
+  # ovh | hetzner | digitalocean | aws | gcp | azure | vultr | linode | scaleway
+  backup: "ovh"
+  # Pluggable DNS provider:
+  # cloudflare | route53 | hetzner | digitalocean | webhook
+  dns: "cloudflare"
+
+# Non-secret orchestrator configuration
+config:
+  primaryEndpoint: "http://203.0.113.10/health"
+  # Primary public IPv4 for failback (derived from primaryEndpoint if empty)
+  primaryIp: ""
+  dnsDomain: "failover.example.com"
+  # Set to true to simulate failover/failback without touching cloud VMs or DNS
+  dryRun: false
+  checkIntervalSec: 30
+  failureThreshold: 3
+  healthTimeoutSec: 10
+  dnsTtl: 60
+  backupHealthPath: "/health"
+  backupReadyTimeoutSec: 300
+  failbackDrainSec: 60
+  proposalTtlSec: 900
+  uiPort: 8080
+  metricsPort: 9108
+  # Optional explicit TOFU_DIR override; leave empty to use /app/tofu/providers/<providers.backup>
+  tofuDir: ""
+  # Optional non-secret extra environment variables (key: value)
+  extraEnv: {}
+
+# Orchestrator credentials (cloud provider keys, DNS tokens, UI_TOKEN, MCP_PROPOSE_TOKEN, notification webhooks).
+# For production, leave `data` empty and reference an externally managed Secret (External Secrets, SOPS, Sealed Secrets).
+secret:
+  existingSecret: ""
+  data: {}
+  # Example (for dev/testing only; prefer existingSecret in production):
+  #   UI_TOKEN: "change-me"
+  #   MCP_PROPOSE_TOKEN: ""
+  #   CF_API_TOKEN: "..."
+  #   CF_ZONE_ID: "..."
+  #   CF_RECORD_ID: "..."
+  #   OVH_ENDPOINT: "ovh-eu"
+  #   OVH_PROJECT_ID: "..."
+  #   OVH_APPLICATION_KEY: "..."
+  #   OVH_APPLICATION_SECRET: "..."
+  #   OVH_CONSUMER_KEY: "..."
+
+service:
+  # ClusterIP only by default — access the operator UI via `kubectl port-forward` or an authenticated Ingress/VPN.
+  type: ClusterIP
+  uiPort: 8080
+  metricsPort: 9108
+  annotations: {}
+
+# Persistent storage for runtime state (/data) and OpenTofu state (/app/tofu).
+# Never disable tofu persistence in production unless you configure a remote OpenTofu state backend.
+persistence:
+  data:
+    enabled: true
+    existingClaim: ""
+    storageClass: ""
+    accessModes:
+      - ReadWriteOnce
+    size: 1Gi
+  tofu:
+    enabled: true
+    existingClaim: ""
+    storageClass: ""
+    accessModes:
+      - ReadWriteOnce
+    size: 1Gi
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+# NetworkPolicies restrict ingress to UI/metrics and strictly isolate the MCP pod
+# so its ONLY allowed egress (besides cluster DNS) is orchestrator:8080.
+networkPolicy:
+  enabled: true
+  # Optional namespaceSelector for Prometheus/VictoriaMetrics scraping metricsPort
+  allowMetricsNamespaceSelector: {}
+  # Optional NetworkPolicyPeer list allowed to access the operator UI port (8080)
+  allowUiFrom: []
+  # Optional NetworkPolicyPeer list allowed to access the MCP HTTP port (8081)
+  allowMcpFrom: []
+
+# Optional Prometheus Operator ServiceMonitor
+serviceMonitor:
+  enabled: false
+  namespace: ""
+  interval: 30s
+  scrapeTimeout: 10s
+  additionalLabels: {}
+
+# Optional hardened sandboxed MCP server for AI agents (disabled by default).
+# Security boundary: receives ZERO cloud credentials, ZERO UI_TOKEN, and ZERO /data or /app/tofu mounts.
+mcp:
+  enabled: false
+  replicas: 1
+  image:
+    repository: bifrost-mcp
+    tag: ""
+    pullPolicy: IfNotPresent
+  # Sandbox policy: readonly (default) or propose (human approval still required via UI_TOKEN)
+  policy: "readonly"
+  readRpm: 60
+  proposeRpm: 5
+  auditStderr: true
+  service:
+    type: ClusterIP
+    port: 8081
+  # Dedicated MCP Secret (NEVER reuse the orchestrator Secret here).
+  secret:
+    existingSecret: ""
+    httpToken: "change-me-mcp-http-token"
+    proposeToken: ""
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 250m
+      memory: 128Mi
+  # Container securityContext (runAsNonRoot, UID/GID 65532, readOnlyRootFilesystem,
+  # allowPrivilegeEscalation: false, capabilities.drop: [ALL]) is strictly enforced in
+  # templates/mcp-deployment.yaml and intentionally cannot be weakened via values.
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    fsGroup: 65532
+    seccompProfile:
+      type: RuntimeDefault
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}

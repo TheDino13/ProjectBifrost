@@ -11,11 +11,15 @@ id_rsa*
 *.tfstate.*
 .terraform/
 *.tfplan
+
 # runtime data
 data/*
 !data/.gitkeep
 *.log
 failover_events.json
+state.json
+proposals.json
+mcp_audit.jsonl
 
 # python
 __pycache__/
@@ -26,6 +30,9 @@ venv/
 htmlcov/
 .ruff_cache/
 .mypy_cache/
+*.egg-info/
+dist/
+build/
 
 # misc
 .vscode/

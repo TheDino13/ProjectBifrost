@@ -1,0 +1,48 @@
+Project Bifrost ({{ .Chart.AppVersion }}) has been deployed!
+
+Providers configured:
+  Primary : {{ .Values.providers.primary }} ({{ .Values.config.primaryEndpoint }})
+  Backup  : {{ .Values.providers.backup }}
+  DNS     : {{ .Values.providers.dns }} ({{ .Values.config.dnsDomain }})
+  Dry-run : {{ .Values.config.dryRun }}
+
+1. Access the Operator Web UI safely via kubectl port-forward (Service is ClusterIP):
+
+   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "bifrost.fullname" . }} 8080:{{ .Values.service.uiPort }}
+
+   Then open http://127.0.0.1:8080 in your browser.
+   Prometheus metrics are exposed on port {{ .Values.service.metricsPort }} (/metrics).
+
+2. Split-brain & State Safety Warning:
+   - The orchestrator Deployment is intentionally pinned to `replicas: 1` with
+     `strategy.type: Recreate`. NEVER scale it above 1 replica, or concurrent
+     orchestrators will race on OpenTofu state and DNS updates.
+   - Keep `persistence.data.enabled=true` and `persistence.tofu.enabled=true`
+     (or configure a remote OpenTofu state backend) so backup VMs are never orphaned.
+   {{- if not .Values.secret.existingSecret }}
+   - For production, store cloud/DNS/UI_TOKEN credentials in an external Secret
+     and set `secret.existingSecret`.
+   {{- end }}
+
+3. Sandboxed MCP Server (AI Agents):
+   {{- if .Values.mcp.enabled }}
+   The hardened MCP server is ENABLED (policy={{ .Values.mcp.policy }}).
+   Port-forward the Streamable HTTP endpoint:
+
+     kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "bifrost.fullname" . }}-mcp 8081:{{ .Values.mcp.service.port }}
+
+   Endpoint: http://127.0.0.1:8081/mcp (Authorization: Bearer <BIFROST_MCP_HTTP_TOKEN>)
+   Health  : http://127.0.0.1:8081/health
+   {{- if eq .Values.mcp.policy "propose" }}
+   NOTE: In `propose` policy, AI agents can only submit proposals; human approval
+   via the Operator UI or `bifrostctl proposals approve <id>` (UI_TOKEN) is always required.
+   {{- end }}
+   {{- else }}
+   The optional sandboxed MCP server is disabled by default. To enable it in
+   read-only mode with strict NetworkPolicy & container isolation:
+
+     helm upgrade {{ .Release.Name }} deploy/helm/bifrost -n {{ .Release.Namespace }} \
+       --reuse-values \
+       --set mcp.enabled=true \
+       --set mcp.secret.existingSecret=bifrost-mcp-secret
+   {{- end }}

@@ -1,4 +1,5 @@
-# Continuous integration for Project Bifrost: tests, OpenTofu checks, configuration checks, Docker image.
+# Continuous integration for Project Bifrost:
+# Python tests & lint, OpenTofu modules, Helm chart, config validation, and hardened Docker images.
 name: CI
 
 on:
@@ -7,27 +8,50 @@ on:
 
 jobs:
   python:
-    name: Unit tests
+    name: Python (${{ matrix.python-version }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python-version }}
       - name: Install dependencies
-        run: pip install -r orchestrator/requirements.txt pytest
-      - name: Run tests
+        run: pip install -r orchestrator/requirements.txt pytest ruff pyyaml
+      - name: Lint with ruff
+        run: ruff check orchestrator bifrost_mcp tests demo_cli.py
+      - name: Run unit tests
         run: python -m pytest -v tests
 
   opentofu:
-    name: OpenTofu module
+    name: OpenTofu (${{ matrix.target.name }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - { name: legacy, dir: tofu }
+          - { name: ovh, dir: tofu/providers/ovh }
+          - { name: hetzner, dir: tofu/providers/hetzner }
+          - { name: digitalocean, dir: tofu/providers/digitalocean }
+          - { name: aws, dir: tofu/providers/aws }
+          - { name: gcp, dir: tofu/providers/gcp }
+          - { name: azure, dir: tofu/providers/azure }
+          - { name: vultr, dir: tofu/providers/vultr }
+          - { name: linode, dir: tofu/providers/linode }
+          - { name: scaleway, dir: tofu/providers/scaleway }
+          - { name: _template, dir: tofu/providers/_template }
     defaults:
       run:
-        working-directory: tofu
+        working-directory: ${{ matrix.target.dir }}
     steps:
       - uses: actions/checkout@v4
       - uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: "1.10.7"
       - name: Format check
         run: tofu fmt -check -diff
       - name: Init (no backend)
@@ -36,33 +60,91 @@ jobs:
         run: tofu validate
         env:
           TF_VAR_service_name: dummy-project-id-for-validation
+          TF_VAR_project_id: dummy-gcp-project-id
+          TF_VAR_ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockKeyForOpenTofuValidationOnly bifrost@ci"
+
+  helm:
+    name: Helm chart
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - name: Lint Helm chart
+        run: helm lint deploy/helm/bifrost
+      - name: Render Helm templates (default)
+        run: helm template bifrost deploy/helm/bifrost > /dev/null
+      - name: Render Helm templates (with MCP enabled)
+        run: helm template bifrost deploy/helm/bifrost --set mcp.enabled=true > /dev/null
 
   config:
     name: Configuration files
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Docker Compose file
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install PyYAML
+        run: pip install pyyaml
+      - name: Docker Compose validation
         run: |
           cp .env.example .env
           docker compose config --quiet
+          docker compose --profile mcp config --quiet
       - name: Alert rules (vmalert)
         run: docker run --rm -v "$PWD/monitoring/vmalert:/rules:ro" victoriametrics/vmalert:v1.101.0 -rule=/rules/alerts.yml -dryRun
       - name: Alertmanager configuration
         run: docker run --rm -v "$PWD/monitoring/alertmanager:/cfg:ro" --entrypoint amtool prom/alertmanager:v0.27.0 check-config /cfg/alertmanager.yml
       - name: YAML and JSON syntax
         run: |
-          python3 -c "import yaml,json,glob; [yaml.safe_load(open(f)) for f in glob.glob('**/*.y*ml', recursive=True)]; json.load(open('monitoring/grafana/dashboards/bifrost.json')); print('ok')"
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          import yaml
+
+          root = Path(".")
+          yaml_count = 0
+          for pattern in ("*.yml", "*.yaml"):
+              for path in sorted(root.rglob(pattern)):
+                  parts = set(path.parts)
+                  if ".git" in parts or ".venv" in parts or ".terraform" in parts:
+                      continue
+                  if "helm" in parts and "templates" in parts:
+                      continue
+                  with path.open(encoding="utf-8") as fh:
+                      list(yaml.safe_load_all(fh))
+                  yaml_count += 1
+
+          json_count = 0
+          for path in sorted(root.rglob("*.json")):
+              parts = set(path.parts)
+              if ".git" in parts or ".venv" in parts or ".terraform" in parts or "data" in parts:
+                  continue
+              with path.open(encoding="utf-8") as fh:
+                  json.load(fh)
+              json_count += 1
+
+          print(f"Validated {yaml_count} YAML files and {json_count} JSON files.")
+          PY
 
   docker:
-    name: Docker image
+    name: Docker images
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build the orchestrator image
+      - name: Build orchestrator image
         run: docker build -t bifrost-orchestrator:ci .
-      - name: Check tools inside the image
+      - name: Smoke-test orchestrator image
         run: |
           docker run --rm bifrost-orchestrator:ci tofu version
           docker run --rm bifrost-orchestrator:ci bifrostctl --help
           docker run --rm bifrost-orchestrator:ci bifrostctl config check --offline || test $? -eq 5
+      - name: Build sandboxed MCP image
+        run: docker build -f Dockerfile.mcp -t bifrost-mcp:ci .
+      - name: Smoke-test MCP image and non-root UID
+        run: |
+          docker run --rm bifrost-mcp:ci --version
+          docker run --rm --entrypoint python bifrost-mcp:ci -m bifrost_mcp --version
+          uid="$(docker run --rm --entrypoint python bifrost-mcp:ci -c 'import os; print(os.getuid())')"
+          echo "MCP container UID: $uid"
+          test "$uid" = "65532"

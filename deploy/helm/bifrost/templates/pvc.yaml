@@ -1,0 +1,47 @@
+{{- if and .Values.persistence.data.enabled (not .Values.persistence.data.existingClaim) }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "bifrost.dataPvcName" . }}
+  labels:
+    {{- include "bifrost.labels" . | nindent 4 }}
+spec:
+  accessModes:
+    {{- range .Values.persistence.data.accessModes }}
+    - {{ . | quote }}
+    {{- end }}
+  {{- if .Values.persistence.data.storageClass }}
+  {{- if eq "-" .Values.persistence.data.storageClass }}
+  storageClassName: ""
+  {{- else }}
+  storageClassName: {{ .Values.persistence.data.storageClass | quote }}
+  {{- end }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.persistence.data.size | quote }}
+{{- end }}
+{{- if and .Values.persistence.tofu.enabled (not .Values.persistence.tofu.existingClaim) }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "bifrost.tofuPvcName" . }}
+  labels:
+    {{- include "bifrost.labels" . | nindent 4 }}
+spec:
+  accessModes:
+    {{- range .Values.persistence.tofu.accessModes }}
+    - {{ . | quote }}
+    {{- end }}
+  {{- if .Values.persistence.tofu.storageClass }}
+  {{- if eq "-" .Values.persistence.tofu.storageClass }}
+  storageClassName: ""
+  {{- else }}
+  storageClassName: {{ .Values.persistence.tofu.storageClass | quote }}
+  {{- end }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.persistence.tofu.size | quote }}
+{{- end }}

@@ -1,0 +1,29 @@
+# Hardened, zero-dependency container for the sandboxed Bifrost MCP server.
+# Security properties:
+#   - Non-root user (UID/GID 65532)
+#   - No pip packages, no OpenTofu, no shell utilities, no cloud SDKs
+#   - Compatible with read_only: true, cap_drop: [ALL], no-new-privileges: true
+#   - Never receives .env, cloud credentials, UI_TOKEN, tofu/, or data/
+FROM python:3.12-slim
+
+RUN groupadd -g 65532 bifrost \
+ && useradd -u 65532 -g 65532 -M -s /usr/sbin/nologin bifrost
+
+WORKDIR /app
+COPY bifrost_mcp/ /app/bifrost_mcp/
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    BIFROST_MCP_POLICY=readonly \
+    BIFROST_MCP_TRANSPORT=http \
+    BIFROST_MCP_HOST=0.0.0.0 \
+    BIFROST_MCP_PORT=8081 \
+    BIFROST_MCP_AUDIT_STDERR=1
+
+USER 65532:65532
+
+EXPOSE 8081
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s \
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/health', timeout=2)"
+
+ENTRYPOINT ["python", "-m", "bifrost_mcp"]

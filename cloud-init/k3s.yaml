@@ -1,0 +1,91 @@
+#cloud-config
+# Project Bifrost — Single-node K3s backup cluster for Kubernetes workloads.
+# Usage: customize the Deployment manifest below with your container image and /health route,
+# then set TF_VAR_cloud_init_file=/app/cloud-init/k3s.yaml (recommended BACKUP_READY_TIMEOUT_SEC=420).
+package_update: true
+package_upgrade: false
+
+packages:
+  - ca-certificates
+  - curl
+  - ufw
+
+write_files:
+  - path: /var/lib/rancher/k3s/server/manifests/bifrost-workload.yaml
+    permissions: "0644"
+    content: |
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: bifrost-backup-html
+        namespace: default
+      data:
+        index.html: "Bifrost K3s backup workload active\n"
+        health: "healthy\n"
+      ---
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: backup-app
+        namespace: default
+      spec:
+        replicas: 1
+        selector:
+          matchLabels:
+            app: backup-app
+        template:
+          metadata:
+            labels:
+              app: backup-app
+          spec:
+            containers:
+              - name: app
+                # Replace with your Kubernetes application image exposing /health on port 80
+                image: nginx:1.27-alpine
+                ports:
+                  - containerPort: 80
+                volumeMounts:
+                  - name: html
+                    mountPath: /usr/share/nginx/html
+                    readOnly: true
+            volumes:
+              - name: html
+                configMap:
+                  name: bifrost-backup-html
+      ---
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: backup-app
+        namespace: default
+      spec:
+        selector:
+          app: backup-app
+        ports:
+          - port: 80
+            targetPort: 80
+      ---
+      apiVersion: networking.k8s.io/v1
+      kind: Ingress
+      metadata:
+        name: backup-app
+        namespace: default
+      spec:
+        rules:
+          - http:
+              paths:
+                - path: /
+                  pathType: Prefix
+                  backend:
+                    service:
+                      name: backup-app
+                      port:
+                        number: 80
+
+runcmd:
+  - ufw default deny incoming
+  - ufw default allow outgoing
+  - ufw allow 80/tcp
+  - ufw allow 443/tcp
+  - ufw --force enable
+  - curl -sfL https://get.k3s.io | INSTALL_K3S_EXEC="server --write-kubeconfig-mode 600" sh -

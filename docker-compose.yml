@@ -1,5 +1,6 @@
-# Project Bifrost - the whole control node: orchestrator, monitoring and alerting.
-#   docker compose up -d                  start everything
+# Project Bifrost - the whole control node: orchestrator, monitoring, alerting, and optional MCP server.
+#   docker compose up -d                        start control node + monitoring
+#   docker compose --profile mcp up -d          also start the sandboxed MCP server
 #   docker compose exec orchestrator bifrostctl system watch
 # All ports are published on 127.0.0.1 only; use an SSH tunnel for remote access.
 services:
@@ -11,7 +12,8 @@ services:
     env_file: .env
     environment:                        # fixed inside the container, override values from .env
       UI_HOST: 0.0.0.0
-      TOFU_DIR: /app/tofu
+      STATE_FILE: /data/state.json
+      PROPOSALS_FILE: /data/proposals.json
       EVENTS_FILE: /data/failover_events.json
       LOG_FILE: /data/bifrost.log
       ALERTMANAGER_URL: http://alertmanager:9093   # used by bifrostctl config check
@@ -20,7 +22,36 @@ services:
     volumes:
       - ./tofu:/app/tofu                # OpenTofu state stays on the host - never lose it, or the backup becomes an orphan
       - ./cloud-init:/app/cloud-init:ro
-      - ./data:/data                    # failover_events.json and bifrost.log
+      - ./data:/data                    # state.json, proposals.json, failover_events.json and bifrost.log
+    restart: unless-stopped
+
+  # Optional hardened sandboxed MCP server for AI agents (readonly by default).
+  # Security boundary: NEVER attach env_file (.env), cloud credentials, UI_TOKEN, ./tofu, or ./data.
+  mcp:
+    profiles: ["mcp"]
+    build:
+      context: .
+      dockerfile: Dockerfile.mcp
+    image: bifrost-mcp:latest
+    container_name: bifrost-mcp
+    depends_on: [orchestrator]
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    tmpfs:
+      - "/tmp:rw,noexec,nosuid,size=16m"
+    ports:
+      - "127.0.0.1:${MCP_HOST_PORT:-8081}:8081"
+    environment:
+      BIFROST_URL: http://orchestrator:8080
+      BIFROST_MCP_POLICY: ${BIFROST_MCP_POLICY:-readonly}
+      BIFROST_MCP_PROPOSE_TOKEN: ${MCP_PROPOSE_TOKEN:-}
+      BIFROST_MCP_HTTP_TOKEN: ${BIFROST_MCP_HTTP_TOKEN:-change-me-mcp-http-token}
+      BIFROST_MCP_READ_RPM: ${BIFROST_MCP_READ_RPM:-60}
+      BIFROST_MCP_PROPOSE_RPM: ${BIFROST_MCP_PROPOSE_RPM:-5}
+      BIFROST_MCP_AUDIT_STDERR: "1"
     restart: unless-stopped
 
   victoriametrics:
@@ -87,12 +118,12 @@ services:
     ports:
       - "127.0.0.1:${GRAFANA_HOST_PORT:-3000}:3000"
     environment:
-      - GF_SECURITY_ADMIN_USER=admin
-      - GF_SECURITY_ADMIN_PASSWORD=bifrost
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER:-admin}
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-bifrost}
     volumes:
       - grafana_data:/var/lib/grafana
       - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
-      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - ./monitoring/grafana/dashboards:/etc/grafana/dashboards:ro
     depends_on: [victoriametrics]
     restart: unless-stopped
 

@@ -1,0 +1,177 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "bifrost.fullname" . }}
+  labels:
+    {{- include "bifrost.labels" . | nindent 4 }}
+spec:
+  # Hardcoded singleton: running >1 orchestrator pod causes split-brain OpenTofu/DNS failover mutations.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "bifrost.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "bifrost.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if .Values.persistence.tofu.enabled }}
+      # Sync bundled .tf provider modules and lockfiles from the image onto the persistent tofu volume
+      # without disturbing existing terraform.tfstate* or .terraform/ directories.
+      initContainers:
+        - name: sync-tofu-modules
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - /bin/sh
+            - -ec
+            - cp -r /app/tofu/. /mnt/tofu/
+          volumeMounts:
+            - name: tofu
+              mountPath: /mnt/tofu
+      {{- end }}
+      containers:
+        - name: orchestrator
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- with .Values.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.config.uiPort }}
+              protocol: TCP
+            - name: metrics
+              containerPort: {{ .Values.config.metricsPort }}
+              protocol: TCP
+          env:
+            - name: PRIMARY_PROVIDER
+              value: {{ .Values.providers.primary | quote }}
+            - name: BACKUP_PROVIDER
+              value: {{ .Values.providers.backup | quote }}
+            - name: DNS_PROVIDER
+              value: {{ .Values.providers.dns | quote }}
+            - name: PRIMARY_ENDPOINT
+              value: {{ .Values.config.primaryEndpoint | quote }}
+            {{- if .Values.config.primaryIp }}
+            - name: PRIMARY_IP
+              value: {{ .Values.config.primaryIp | quote }}
+            {{- end }}
+            - name: DNS_DOMAIN
+              value: {{ .Values.config.dnsDomain | quote }}
+            - name: CF_DOMAIN
+              value: {{ .Values.config.dnsDomain | quote }}
+            - name: DRY_RUN
+              value: {{ ternary "true" "false" .Values.config.dryRun | quote }}
+            - name: CHECK_INTERVAL_SEC
+              value: {{ .Values.config.checkIntervalSec | quote }}
+            - name: FAILURE_THRESHOLD
+              value: {{ .Values.config.failureThreshold | quote }}
+            - name: HEALTH_TIMEOUT_SEC
+              value: {{ .Values.config.healthTimeoutSec | quote }}
+            - name: DNS_TTL
+              value: {{ .Values.config.dnsTtl | quote }}
+            - name: BACKUP_HEALTH_PATH
+              value: {{ .Values.config.backupHealthPath | quote }}
+            - name: BACKUP_READY_TIMEOUT_SEC
+              value: {{ .Values.config.backupReadyTimeoutSec | quote }}
+            - name: FAILBACK_DRAIN_SEC
+              value: {{ .Values.config.failbackDrainSec | quote }}
+            - name: PROPOSAL_TTL_SEC
+              value: {{ .Values.config.proposalTtlSec | quote }}
+            - name: UI_HOST
+              value: "0.0.0.0"
+            - name: UI_PORT
+              value: {{ .Values.config.uiPort | quote }}
+            - name: METRICS_PORT
+              value: {{ .Values.config.metricsPort | quote }}
+            - name: STATE_FILE
+              value: "/data/state.json"
+            - name: PROPOSALS_FILE
+              value: "/data/proposals.json"
+            - name: EVENTS_FILE
+              value: "/data/failover_events.json"
+            - name: LOG_FILE
+              value: "/data/bifrost.log"
+            {{- if .Values.config.tofuDir }}
+            - name: TOFU_DIR
+              value: {{ .Values.config.tofuDir | quote }}
+            {{- end }}
+            {{- range $key, $val := .Values.config.extraEnv }}
+            - name: {{ $key }}
+              value: {{ $val | quote }}
+            {{- end }}
+          envFrom:
+            - secretRef:
+                name: {{ include "bifrost.secretName" . }}
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            {{- if .Values.persistence.tofu.enabled }}
+            - name: tofu
+              mountPath: /app/tofu
+            {{- end }}
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      volumes:
+        - name: data
+          {{- if .Values.persistence.data.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "bifrost.dataPvcName" . }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        {{- if .Values.persistence.tofu.enabled }}
+        - name: tofu
+          persistentVolumeClaim:
+            claimName: {{ include "bifrost.tofuPvcName" . }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

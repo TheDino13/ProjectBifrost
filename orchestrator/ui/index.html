@@ -4,9 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Bifrost Console</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
   :root {
     --bg: #000000;
@@ -20,8 +17,8 @@
     --warn: #f2a93b;
     --fail: #f04848;
     --route: #3b82f6;
-    --sans: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-    --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+    --sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", monospace;
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; background: var(--bg); color: var(--text); }
@@ -44,6 +41,10 @@
   .updated { color: var(--muted); font-size: 12px; font-family: var(--mono); }
   .status { display: inline-flex; align-items: center; gap: 8px; padding: 4px 10px 4px 8px; border: 1px solid var(--border);
             border-radius: 999px; font-size: 13px; font-weight: 500; white-space: nowrap; }
+  .dry-pill { display: inline-flex; align-items: center; padding: 3px 9px; border: 1px solid var(--warn);
+              border-radius: 999px; background: #1f170d; color: var(--warn); font: 600 11px var(--mono);
+              letter-spacing: .06em; white-space: nowrap; }
+  .dry-pill[hidden] { display: none; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
   .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); }
   .dot.fail { background: var(--fail); } .dot.route { background: var(--route); }
@@ -177,6 +178,28 @@
   .bp-head { font-family: var(--mono); font-size: 12px; color: var(--muted); margin: -8px 0 10px; }
   .bp-err { color: var(--fail); font-size: 13px; }
 
+  /* agent proposals */
+  .prop-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .prop-count { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px;
+                background: #1f170d; border: 1px solid #6b4a1c; color: var(--warn); font: 500 12px var(--mono); }
+  .prop-count[hidden] { display: none; }
+  .prop-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .prop-item { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 12px 14px;
+               border: 1px solid var(--border); border-radius: 8px; background: var(--raised); flex-wrap: wrap; }
+  .prop-item.pending { border-color: #6b4a1c; background: #141008; }
+  .prop-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
+  .prop-tag { display: inline-block; padding: 1px 7px; border-radius: 999px; font: 500 11px var(--mono);
+              border: 1px solid var(--border-strong); color: var(--muted); text-transform: uppercase; }
+  .prop-tag.pending { border-color: var(--warn); color: var(--warn); }
+  .prop-tag.approved { border-color: #1f6f45; color: var(--ok); }
+  .prop-tag.failed { border-color: var(--fail); color: var(--fail); }
+  .prop-reason { margin: 6px 0 0; font-size: 13px; color: var(--text); }
+  .prop-sub { margin: 4px 0 0; font-size: 12px; color: var(--muted); font-family: var(--mono); }
+  .prop-actions { display: flex; gap: 8px; align-items: center; flex: none; }
+  button.approve { height: 32px; padding: 0 12px; font-size: 12.5px; background: var(--ok); border-color: var(--ok); color: #000; }
+  button.reject { height: 32px; padding: 0 12px; font-size: 12.5px; background: transparent; border-color: var(--border-strong); color: var(--text); }
+  button.approve:disabled, button.reject:disabled { background: transparent; color: var(--muted); border-color: var(--border-strong); }
+
   @media (max-width: 900px) { .g3, .g2, .g2.even, .action-body { grid-template-columns: 1fr; } }
   @media (max-width: 560px) {
     .wrap { padding: 0 16px 40px; } h1 { font-size: 26px; } .crumb { display: none; }
@@ -201,6 +224,7 @@
     <span class="crumb">/ <b id="domain">–</b></span>
     <span class="spacer"></span>
     <span class="updated" id="updated">connecting…</span>
+    <span class="dry-pill" id="dryRunPill" hidden>DRY RUN</span>
     <span class="status" id="status"><span class="dot"></span><span id="statusText">Connecting</span></span>
     <span class="sr-only" id="announce" role="status" aria-live="polite"></span>
   </div>
@@ -234,8 +258,8 @@
 
   <div class="grid action-wrap" style="margin-top:16px">
     <section class="panel action">
-      <h2>Return to primary</h2>
-      <p class="hint" id="fbHint">Available after a failover, when AWS works again.</p>
+      <h2>Operator controls</h2>
+      <p class="hint" id="fbHint">Return traffic to primary after a failover, or run a safe DR drill in monitoring mode.</p>
       <div class="action-body">
         <div>
           <span class="ready wait" id="readyBadge">Checking primary…</span>
@@ -249,17 +273,28 @@
             <div class="actions">
               <button id="fbBtn" type="submit" disabled>Return traffic to primary</button>
               <button id="fbCancel" type="button" class="ghost" hidden>Cancel</button>
+              <button id="drillBtn" type="button" class="ghost" disabled>Run DR drill</button>
             </div>
             <p class="msg" id="fbMsg" role="status" aria-live="polite"></p>
           </form>
         </div>
         <div>
-          <p class="colabel">This will</p>
+          <p class="colabel">Failback will</p>
           <ol class="steps" id="fbSteps"></ol>
         </div>
       </div>
     </section>
   </div>
+
+  <section class="panel" id="proposalsPanel" style="margin-top:16px">
+    <div class="prop-head">
+      <h2>Agent proposals</h2>
+      <span class="prop-count" id="propCount" hidden>0 pending</span>
+    </div>
+    <p class="hint">AI-agent proposals never execute automatically. A human operator must approve or reject them using <span class="mono">UI_TOKEN</span>.</p>
+    <div id="proposalsList"><p class="empty">No proposals yet.</p></div>
+    <p class="msg" id="propMsg" role="status" aria-live="polite"></p>
+  </section>
 
   <div class="grid g2 even">
     <section class="panel">
@@ -269,7 +304,7 @@
     </section>
     <section class="panel">
       <h2>Backup blueprint</h2>
-      <p class="hint">What OpenTofu creates on OVHcloud during a failover, from <span class="mono">tofu plan</span> (a preview of infrastructure changes).</p>
+      <p class="hint">What OpenTofu creates on <span id="bpProvider">OVHcloud</span> during a failover, from <span class="mono">tofu plan</span> (a preview of infrastructure changes).</p>
       <div id="bp"><p class="empty">Waiting for the plan…</p></div>
     </section>
   </div>
@@ -306,10 +341,10 @@
 
   <section class="panel" style="margin-top:16px">
     <h2>Events</h2>
-    <p class="hint">Completed failovers and returns to the primary.</p>
+    <p class="hint">Completed failovers, returns to the primary, and DR drills.</p>
     <div class="scroll"><table>
       <thead><tr><th>Time</th><th>Event</th><th>Details</th></tr></thead>
-      <tbody id="events"><tr><td colspan="3" class="empty">No events yet. Completed failovers and returns are logged here.</td></tr></tbody>
+      <tbody id="events"><tr><td colspan="3" class="empty">No events yet. Completed failovers, returns, and drills are logged here.</td></tr></tbody>
     </table></div>
     <button type="button" class="ghost tiny" id="moreEvents" hidden style="margin-top:12px">Show older events</button>
   </section>
@@ -321,42 +356,83 @@ const MODE = {
   monitoring:           { dot: "ok",    label: "Monitoring",            head: "Primary is serving traffic" },
   failover_in_progress: { dot: "warn",  label: "Failover in progress",  head: "Moving traffic to the backup" },
   failed_over:          { dot: "route", label: "Serving from backup",   head: "Backup is serving traffic" },
-  failback_in_progress: { dot: "warn",  label: "Returning to primary",  head: "Moving traffic back to AWS" },
+  failback_in_progress: { dot: "warn",  label: "Returning to primary",  head: "Moving traffic back to primary" },
   unknown:              { dot: "",      label: "Status unknown",        head: "Status unavailable" },
 };
-const FAILBACK_STEPS = [
-  ["Check primary", "AWS must answer its health check"],
-  ["DNS back to AWS", "Cloudflare A record"],
-  ["Drain clients", "wait for cached DNS answers"],
-  ["Remove backup", "tofu destroy"],
-];
+const DNS_LABELS = {
+  cloudflare: "Cloudflare",
+  route53: "Route 53",
+  hetzner: "Hetzner DNS",
+  digitalocean: "DigitalOcean DNS",
+  webhook: "Webhook DNS",
+};
+const INSTANCE_TYPES = new Set([
+  "ovh_cloud_project_instance",
+  "hcloud_server",
+  "digitalocean_droplet",
+  "aws_instance",
+  "google_compute_instance",
+  "azurerm_linux_virtual_machine",
+  "vultr_instance",
+  "linode_instance",
+  "scaleway_instance_server",
+]);
 const PHASE_LABELS = {
   checking: "Checking primary", primary: "Checking primary", dns: "Updating DNS", updating: "Updating DNS",
   draining: "Draining clients", drain: "Draining clients", removing: "Removing backup", remove: "Removing backup",
   ready: "Backup ready", switching: "Switching DNS", creating: "Creating backup", booting: "Booting backup",
 };
 const EVENT_LABELS = {
-  FAILOVER_COMPLETED: "Failover", FAILBACK_COMPLETED: "Return to primary",
+  FAILOVER_COMPLETED: "Failover", FAILBACK_COMPLETED: "Return to primary", DRILL_COMPLETED: "DR drill",
   FAILOVER_STARTED: "Failover started", FAILBACK_STARTED: "Return started", DETECTION: "Failure detected",
 };
-let last = null, lastOk = 0, armed = null, pending = false, lastMode = null, announcedMode = null, showAllEvents = false;
+let last = null, lastOk = 0, armed = null, pending = false, drillPending = false, propPending = false;
+let lastMode = null, announcedMode = null, showAllEvents = false;
 let reduceMotion = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 const fmtTime = (iso) => iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }) : "–";
 const fmtStamp = (iso) => iso ? new Date(iso).toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }) : "–";
 const fmtSec = (s) => (s == null ? "–" : (s >= 60 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${(+s).toFixed(1)} s`));
-const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const stateDot = (up) => (up === true ? "ok" : up === false ? "fail" : "");
-const phaseLabel = (p) => p ? (PHASE_LABELS[String(p).toLowerCase().split(".")[0]] || "") : "";
+const phaseLabel = (p) => p ? (PHASE_LABELS[String(p).toLowerCase().split(/[\s.]/)[0]] || String(p)) : "";
 const eventLabel = (e) => EVENT_LABELS[e] || "System event";
+const isInstanceType = (t) => {
+  const name = String(t || "");
+  return INSTANCE_TYPES.has(name) || /(_instance|_server|_droplet|_virtual_machine)$/.test(name);
+};
+const shortKind = (t) => String(t || "").replace(
+  /^(ovh_cloud_project_|google_compute_|azurerm_linux_|scaleway_instance_|digitalocean_|hcloud_|linode_|vultr_|aws_)/, ""
+);
 const announce = (text) => { const el = $("announce"); el.textContent = ""; requestAnimationFrame(() => { el.textContent = text; }); };
 const paint = (id, html) => { const el = $(id); if (el._painted === html) return; el._painted = html; el.innerHTML = html; };
+
+function providersOf(s) {
+  const p = (s && s.providers && typeof s.providers === "object") ? s.providers : {};
+  const primary = p.primary || "AWS";
+  const backup = p.backup_label || p.backup || "OVHcloud";
+  const dnsRaw = p.dns || (s && s.dns && s.dns.provider) || "cloudflare";
+  const dns = DNS_LABELS[String(dnsRaw).toLowerCase()] || dnsRaw || "Cloudflare";
+  const dnsTitle = /dns$/i.test(dns) ? dns : `${dns} DNS`;
+  return { primary, backup, dns, dnsTitle };
+}
+
+function failbackSteps(prov) {
+  return [
+    ["Check primary", `${prov.primary} must answer its health check`],
+    [`DNS back to ${prov.primary}`, `${prov.dns} A record`],
+    ["Drain clients", "wait for cached DNS answers"],
+    ["Remove backup", "tofu destroy"],
+  ];
+}
 
 function normalize(src) {
   const s = src && typeof src === "object" ? src : {};
   return {
     ...s,
     mode: typeof s.mode === "string" ? s.mode : "unknown",
+    dry_run: s.dry_run === true,
+    providers: s.providers && typeof s.providers === "object" ? s.providers : {},
     backup: s.backup && typeof s.backup === "object" ? s.backup : {},
     dns: s.dns && typeof s.dns === "object" ? s.dns : {},
     primary: s.primary && typeof s.primary === "object" ? s.primary : {},
@@ -364,23 +440,26 @@ function normalize(src) {
     resources: s.resources && typeof s.resources === "object" ? s.resources : {},
     history: Array.isArray(s.history) ? s.history : [],
     events: Array.isArray(s.events) ? s.events : [],
+    proposals: Array.isArray(s.proposals) ? s.proposals : [],
+    proposals_pending: Number(s.proposals_pending || 0),
     actions_enabled: s.actions_enabled === true,
   };
 }
 
 function primaryReadiness(s) {
   const check = s.history.length ? s.history[s.history.length - 1] : null;
-  const healthy = s.primary.up === true && (!check || check.ok === true);
+  const healthy = s.primary.up === true;
   return {
     healthy,
     check,
-    label: healthy ? "Primary healthy — safe to return"
-      : s.primary.up === true ? "Waiting for a successful primary check" : "Primary unhealthy — wait",
+    label: healthy
+      ? "Primary healthy — safe to return"
+      : "Primary unhealthy — server will verify before failback",
   };
 }
 
 function node(x, y, w, name, tag, meta, dot, cls, title) {
-  const h = 74, tw = Math.min(130, tag.length * 6.6 + 16);
+  const h = 74, tw = Math.min(136, tag.length * 6.6 + 16);
   return `<g class="node${cls ? " " + cls : ""}" transform="translate(${x - w / 2},${y - h / 2})">
     <title>${esc(title || `${name}, ${meta}`)}</title>
     <rect width="${w}" height="${h}" rx="10"/>
@@ -396,11 +475,16 @@ function backupStage(s) {
 }
 
 function drawTopology(s) {
+  const prov = providersOf(s);
   const stage = backupStage(s);
   const toBackup = !!s.backup.ip && s.dns.target === s.backup.ip;
   const narrow = window.innerWidth < 560;
+  const plan = s.plan.resources || [];
+  const server = plan.find((r) => isInstanceType(r.type));
+  const blueprint = server ? String(server.details).replace(" · cloud-init", "") : "created on failover";
   const key = [stage, toBackup, s.primary.up, s.backup.up, s.backup.ip, s.dns.target, s.dns.domain,
-               s.dns.ttl, s.primary.endpoint, s.clients && s.clients.up, s.dns.healthy, narrow, s.mode].join("|");
+               s.dns.ttl, s.primary.endpoint, s.clients && s.clients.up, s.dns.healthy, narrow, s.mode,
+               prov.primary, prov.backup, prov.dns, blueprint].join("|");
   if (key === topoKey) return;
   topoKey = key;
   let C, F, A, H, toA, toH, cToF;
@@ -423,9 +507,6 @@ function drawTopology(s) {
   const route = activePath.replace(/^M/, "L");
   const packets = reduceMotion ? "" : [0, 0.55, 1.1].map((d) =>
     `<circle r="3.5" class="packet${switching ? " warn" : ""}"><animateMotion dur="1.8s" begin="${d}s" repeatCount="indefinite" path="${cToF} ${route}"/></circle>`).join("");
-  const plan = s.plan.resources || [];
-  const server = plan.find((r) => r.type === "ovh_cloud_project_instance");
-  const blueprint = server ? String(server.details).replace(" · cloud-init", "") : "created on failover";
   const B = {
     none:      { meta: `planned: ${blueprint}`, dot: "", cls: "off" },
     creating:  { meta: "creating with OpenTofu…", dot: "warn", cls: "pending" },
@@ -439,19 +520,20 @@ function drawTopology(s) {
   if (s.backup.up === false) B.dot = "fail";
   const badge = switching ? `<text class="badge" x="${narrow ? 200 : 620}" y="${narrow ? 230 : 214}">switching DNS…</text>`
                : draining ? `<text class="badge" x="${narrow ? 200 : 620}" y="${narrow ? 230 : 214}">draining…</text>` : "";
+  const primaryDot = stateDot(s.primary.up);
+  const primaryStateText = primaryDot === "ok" ? "healthy" : primaryDot === "fail" ? "failing" : "unknown";
   paint("topo", `
     <path class="link active" d="${cToF}"/>
     <path class="link ${aClass}" d="${toA}"/>
     <path class="link ${hClass}" d="${toH}"/>
     ${packets}${badge}
-    ${node(...C, narrow ? 300 : 250, "Clients", "traffic", `${s.dns.domain}`, stateDot(s.clients && s.clients.up), "", `Clients, ${stateDot(s.clients && s.clients.up) === "ok" ? "healthy" : "unknown"}`)}
-    ${node(...F, 300, "Cloudflare DNS", "A record", `→ ${s.dns.target || "unknown"}   TTL ${s.dns.ttl == null ? "–" : s.dns.ttl} s`, stateDot(s.dns.healthy), "", `Cloudflare A record pointing to ${s.dns.target || "unknown"}`)}
-    ${node(...A, 300, "Primary", "AWS", s.primary.ip || s.primary.endpoint || "–", s.mode === "failed_over" ? "fail" : stateDot(s.primary.up), "", `Primary AWS, ${stateDot(s.primary.up) === "ok" ? "healthy" : stateDot(s.primary.up) === "fail" ? "failing" : "unknown"}`)}
-    ${node(...H, 300, "Backup", "OVHcloud", B.meta, B.dot, B.cls, `Backup OVHcloud, ${B.meta}`)}`);
-  const target = toBackup ? "Backup OVHcloud" : "Primary AWS";
-  const primary = stateDot(s.primary.up) === "ok" ? "healthy" : stateDot(s.primary.up) === "fail" ? "failing" : "unknown";
+    ${node(...C, narrow ? 300 : 250, "Clients", "traffic", `${s.dns.domain || "–"}`, stateDot(s.clients && s.clients.up), "", `Clients, ${stateDot(s.clients && s.clients.up) === "ok" ? "healthy" : "unknown"}`)}
+    ${node(...F, 300, prov.dnsTitle, "A record", `→ ${s.dns.target || "unknown"}   TTL ${s.dns.ttl == null ? "–" : s.dns.ttl} s`, stateDot(s.dns.healthy), "", `${prov.dns} A record pointing to ${s.dns.target || "unknown"}`)}
+    ${node(...A, 300, "Primary", prov.primary, s.primary.ip || s.primary.endpoint || "–", primaryDot, "", `Primary ${prov.primary}, ${primaryStateText}`)}
+    ${node(...H, 300, "Backup", prov.backup, B.meta, B.dot, B.cls, `Backup ${prov.backup}, ${B.meta}`)}`);
+  const target = toBackup ? `Backup ${prov.backup}` : `Primary ${prov.primary}`;
   $("topo").closest(".topo").setAttribute("aria-label",
-    `Traffic from clients through Cloudflare to ${target}. Primary is ${primary}. DNS target ${s.dns.target || "unknown"}, TTL ${s.dns.ttl == null ? "unknown" : s.dns.ttl} seconds.`);
+    `Traffic from clients through ${prov.dns} to ${target}. Primary is ${primaryStateText}. DNS target ${s.dns.target || "unknown"}, TTL ${s.dns.ttl == null ? "unknown" : s.dns.ttl} seconds.`);
 }
 
 const ICONS = { pending: "", run: "", done: "✓", fail: "✕" };
@@ -459,12 +541,15 @@ const step = (st, what, sub, dur) =>
   `<li><span class="st ${st}" aria-label="${st === "done" ? "complete" : st === "run" ? "running" : st === "fail" ? "failed" : "pending"}">${ICONS[st] || ""}</span><span class="what">${esc(what)}${st === "run" ? '<span class="run-label">running</span>' : ""}<small>${esc(sub)}</small></span><span class="dur">${esc(dur || "")}</span></li>`;
 
 function renderSequence(s) {
+  const prov = providersOf(s);
   const stage = backupStage(s), f = s.last_failover, n = s.consecutive_failures, t = s.failure_threshold;
   if (s.mode === "failback_in_progress") {
-    const cur = Math.max(0, FAILBACK_STEPS.findIndex((p) => phaseLabel(s.phase).startsWith(p[0])));
+    const steps = failbackSteps(prov);
+    const phaseLow = String(s.phase || "").toLowerCase();
+    const cur = phaseLow.startsWith("removing") ? 3 : phaseLow.startsWith("draining") ? 2 : (phaseLow.startsWith("updating") || phaseLow.includes("dns")) ? 1 : 0;
     $("seqTitle").textContent = "Return to primary";
     $("seqHint").textContent = "Started by the operator.";
-    paint("seq", FAILBACK_STEPS.map((x, i) => step(i < cur ? "done" : i === cur ? "run" : "pending", x[0], x[1])).join(""));
+    paint("seq", steps.map((x, i) => step(i < cur ? "done" : i === cur ? "run" : "pending", x[0], x[1])).join(""));
     return;
   }
   $("seqTitle").textContent = "Failover sequence";
@@ -472,15 +557,17 @@ function renderSequence(s) {
   const idx = s.mode === "failover_in_progress" ? ({ creating: 1, booting: 2, ready: 3, switching: 3 }[stage] ?? 1) : done ? 4 : (n ? 0 : -1);
   const detect = f && f.first_failure_at && f.detected_at ? (new Date(f.detected_at) - new Date(f.first_failure_at)) / 1000 : null;
   const rows = [["Detection", `${n}/${t} failed checks`, done ? fmtSec(detect) : ""],
-                ["Provisioning", "OpenTofu creates the server (cloud-init sets the firewall)", done ? fmtSec(f.provision_seconds) : ""],
+                ["Provisioning", `OpenTofu creates the server on ${prov.backup}`, done ? fmtSec(f.provision_seconds) : ""],
                 ["Backup ready", "cloud-init, waiting for /health", done ? fmtSec(f.backup_ready_seconds) : ""],
-                ["DNS switch", "Cloudflare A record → backup", done ? fmtSec(f.dns_update_seconds) : ""]];
+                ["DNS switch", `${prov.dns} A record → backup`, done ? fmtSec(f.dns_update_seconds) : ""]];
   $("seqHint").textContent = done ? `Completed in ${fmtSec(f.sequence_seconds)} at ${fmtStamp(f.timestamp)}.`
     : s.mode === "failover_in_progress" ? "Running now." : `Starts automatically after ${t} failed checks in a row.`;
   paint("seq", rows.map((r, i) => step(i < idx ? "done" : i === idx ? "run" : "pending", r[0], r[1], r[2])).join(""));
 }
 
 function renderBlueprint(s) {
+  const prov = providersOf(s);
+  $("bpProvider").textContent = prov.backup;
   const plan = s.plan || {}, res = s.resources || {};
   if (!plan.ok) {
     paint("bp", `<p class="bp-err">No blueprint: ${esc(plan.error || "tofu plan has not run")}</p>
@@ -492,28 +579,73 @@ function renderBlueprint(s) {
   const map = { planned: "pending", creating: "run", destroying: "run", created: "done", destroyed: "pending", failed: "fail" };
   const stage = backupStage(s);
   const health = { booting: "run", ready: "done", switching: "done", active: "done", draining: "done" }[stage] || "pending";
-  let html = `<div class="bp-head">tofu plan ${fmtStamp(plan.generated_at)} · ${creates} to create · ${items.length - creates} existing</div><ul class="bp">`;
+  let html = `<div class="bp-head">tofu plan ${esc(fmtStamp(plan.generated_at))} · ${creates} to create · ${items.length - creates} existing</div><ul class="bp">`;
   for (const r of items) {
     const st = map[res[r.address] || (r.action === "exists" ? "created" : "planned")] || "pending";
-    html += `<li><span class="st ${st}" aria-label="${st === "done" ? "complete" : st === "run" ? "running" : st === "fail" ? "failed" : "pending"}">${ICONS[st] || ""}</span><span class="kind">${esc(String(r.type).replace("ovh_cloud_project_", ""))}</span>
+    html += `<li><span class="st ${st}" aria-label="${st === "done" ? "complete" : st === "run" ? "running" : st === "fail" ? "failed" : "pending"}">${ICONS[st] || ""}</span><span class="kind">${esc(shortKind(r.type))}</span>
              <span class="res"><b>${esc(r.name)}</b><small>${esc(r.details)}</small></span></li>`;
-    if (r.type === "ovh_cloud_project_instance")
+    if (isInstanceType(r.type))
       html += `<li class="child"><span class="st ${health}" aria-label="${health === "done" ? "complete" : health === "run" ? "running" : "pending"}">${ICONS[health] || ""}</span><span class="kind">health</span>
                <span class="res"><b>/health</b><small>ready for traffic</small></span></li>`;
   }
   paint("bp", html + "</ul>");
 }
 
+function renderProposals(s) {
+  const items = s.proposals || [];
+  const pendingCount = items.filter((p) => p.status === "pending").length;
+  const countEl = $("propCount");
+  countEl.hidden = pendingCount === 0;
+  countEl.textContent = `${pendingCount} pending`;
+  const tokenOk = $("token").value.trim().length > 0;
+  const canDecide = s.actions_enabled && tokenOk && !propPending;
+
+  if (!items.length) {
+    paint("proposalsList", `<p class="empty">No proposals yet. AI agents in <span class="mono">propose</span> mode submit suggestions here for human approval.</p>`);
+    return;
+  }
+  const html = `<ul class="prop-list">` + items.map((p) => {
+    const st = String(p.status || "unknown");
+    const isPend = st === "pending";
+    const statusCls = ["pending", "approved", "failed"].includes(st) ? st : "";
+    const timing = isPend
+      ? `expires ${fmtStamp(p.expires_at)}`
+      : `${st} ${fmtStamp(p.decided_at || p.created_at)}${p.result_message ? ` · ${p.result_message}` : ""}`;
+    const buttons = isPend
+      ? `<div class="prop-actions">
+          <button type="button" class="approve" data-prop-id="${esc(p.id)}" data-prop-verb="approve"${canDecide ? "" : " disabled"}>Approve</button>
+          <button type="button" class="reject" data-prop-id="${esc(p.id)}" data-prop-verb="reject"${canDecide ? "" : " disabled"}>Reject</button>
+        </div>`
+      : "";
+    return `<li class="prop-item${isPend ? " pending" : ""}">
+      <div>
+        <div class="prop-meta">
+          <span class="prop-tag ${statusCls}">${esc(st)}</span>
+          <b>${esc(p.action)}</b>
+          <span class="mono">${esc(p.id)}</span>
+          <span>by ${esc(p.actor)}</span>
+        </div>
+        <p class="prop-reason">${esc(p.reason)}</p>
+        <p class="prop-sub">${esc(timing)}</p>
+      </div>
+      ${buttons}
+    </li>`;
+  }).join("") + `</ul>`;
+  paint("proposalsList", html);
+}
+
 function render(s) {
+  const prov = providersOf(s);
   const m = MODE[s.mode] || MODE.unknown;
   $("domain").textContent = s.dns.domain || "–";
+  $("dryRunPill").hidden = !s.dry_run;
   $("status").querySelector(".dot").className = `dot ${m.dot}`;
   $("statusText").textContent = m.label;
-  $("headline").textContent = m.head;
+  $("headline").textContent = s.mode === "failback_in_progress" ? `Moving traffic back to ${prov.primary}` : m.head;
   const phase = phaseLabel(s.phase);
   $("subline").textContent = phase ? `Current step: ${phase}.` :
     s.mode === "monitoring" ? `Checking ${s.primary.endpoint || "the primary"} every ${s.check_interval_sec} s.` :
-    s.mode === "failed_over" ? `${s.dns.domain || "The domain"} points to ${s.backup.ip || "the backup"}. The primary is no longer checked.` : "";
+    s.mode === "failed_over" ? `${s.dns.domain || "The domain"} points to ${s.backup.ip || "the backup"}. Passively checking ${prov.primary} for recovery.` : "";
   if (s.mode !== announcedMode) {
     if (announcedMode !== null) announce(`State changed to ${m.label}.`);
     announcedMode = s.mode;
@@ -521,8 +653,9 @@ function render(s) {
   drawTopology(s);
   renderSequence(s);
   renderBlueprint(s);
+  renderProposals(s);
 
-  const n = s.consecutive_failures, t = s.failure_threshold;
+  const n = Number(s.consecutive_failures) || 0, t = Number(s.failure_threshold) || 3;
   $("failCount").innerHTML = `${n}<small>/ ${t} failed checks</small>`;
   paint("blocks", Array.from({ length: t }, (_, i) => `<span class="${i < n ? "on" : ""}"></span>`).join(""));
   $("interval").textContent = `${s.check_interval_sec} s`;
@@ -533,7 +666,7 @@ function render(s) {
 
   const ticks = h.slice(-60), pad = 60 - ticks.length;
   paint("ticks", "<span></span>".repeat(pad) + ticks.map((c) =>
-    `<span class="${c.ok ? "ok" : "fail"}" tabindex="0" title="${fmtStamp(c.t)} · ${c.ms} ms" aria-label="${fmtStamp(c.t)}, ${c.ok ? "OK" : "failed"}, ${c.ms} milliseconds"></span>`).join(""));
+    `<span class="${c.ok ? "ok" : "fail"}" tabindex="0" title="${esc(fmtStamp(c.t))} · ${esc(c.ms)} ms" aria-label="${esc(fmtStamp(c.t))}, ${c.ok ? "OK" : "failed"}, ${esc(c.ms)} milliseconds"></span>`).join(""));
   const ok = ticks.filter((c) => c.ok);
   $("okRate").textContent = ticks.length ? `${ok.length} of ${ticks.length}` : "–";
   $("avgMs").textContent = ok.length ? `${Math.round(ok.reduce((a, c) => a + c.ms, 0) / ok.length)} ms` : "–";
@@ -544,10 +677,10 @@ function render(s) {
     const parts = [["p-detect", "Detection", detect], ["p-prov", "Provisioning", f.provision_seconds],
                    ["p-ready", "Backup ready", f.backup_ready_seconds], ["p-dns", "DNS update", f.dns_update_seconds]];
     const total = parts.reduce((a, p) => a + (p[2] || 0), 0) || 1;
-    paint("foBody", `<div class="big">${fmtSec(f.sequence_seconds)}</div>
-      <div class="stamp">at ${fmtStamp(f.timestamp)}</div>
+    paint("foBody", `<div class="big">${esc(fmtSec(f.sequence_seconds))}</div>
+      <div class="stamp">at ${esc(fmtStamp(f.timestamp))}</div>
       <div class="phases">${parts.map((p) => `<div class="${p[0]}" style="width:${(100 * (p[2] || 0)) / total}%"></div>`).join("")}</div>
-      <div class="plist">${parts.map((p) => `<div><i class="${p[0]}"></i>${p[1]}<b>${fmtSec(p[2])}</b></div>`).join("")}</div>`);
+      <div class="plist">${parts.map((p) => `<div><i class="${p[0]}"></i>${esc(p[1])}<b>${esc(fmtSec(p[2]))}</b></div>`).join("")}</div>`);
   } else {
     paint("foBody", `<p class="empty">No failover has happened yet. Failovers will appear here with their timings.</p>`);
   }
@@ -555,14 +688,20 @@ function render(s) {
   const ev = [...s.events].reverse();
   const shown = showAllEvents ? ev : ev.slice(0, 5);
   paint("events", shown.length ? shown.map((e) => {
-    const d = e.event === "FAILOVER_COMPLETED" ? `to ${e.backup_ip} in ${fmtSec(e.sequence_seconds)}`
-            : e.event === "FAILBACK_COMPLETED" ? `to ${e.primary_ip} in ${fmtSec(e.failback_seconds)}${e.backup_destroyed ? ", backup removed" : ", backup NOT removed"}` : "";
+    const dryNote = e.dry_run ? " [dry run]" : "";
+    const d = e.event === "FAILOVER_COMPLETED"
+        ? `to ${e.backup_ip} in ${fmtSec(e.sequence_seconds)}${dryNote}`
+      : e.event === "FAILBACK_COMPLETED"
+        ? `to ${e.primary_ip} in ${fmtSec(e.failback_seconds)}${e.backup_destroyed ? ", backup removed" : ", backup NOT removed"}${dryNote}`
+      : e.event === "DRILL_COMPLETED"
+        ? `simulation for ${e.dns_domain || "–"} in ${fmtSec(e.drill_seconds)}${e.plan_ok ? `, plan ok (${e.planned_resources ?? 0} resources)` : ", plan not ready"}`
+      : "";
     return `<tr><td class="mono">${esc(fmtStamp(e.timestamp))}</td><td>${esc(eventLabel(e.event))}</td><td>${esc(d)}</td></tr>`;
-  }).join("") : `<tr><td colspan="3" class="empty">No events yet. Completed failovers and returns are logged here.</td></tr>`);
+  }).join("") : `<tr><td colspan="3" class="empty">No events yet. Completed failovers, returns, and drills are logged here.</td></tr>`);
   $("moreEvents").hidden = ev.length <= 5;
   $("moreEvents").textContent = showAllEvents ? "Show fewer events" : `Show older events (${ev.length - 5})`;
 
-  paint("fbSteps", FAILBACK_STEPS.map((x) => `<li>${esc(x[0])} — ${esc(x[1])}</li>`).join(""));
+  paint("fbSteps", failbackSteps(prov).map((x) => `<li>${esc(x[0])} — ${esc(x[1])}</li>`).join(""));
 }
 
 function disarm() {
@@ -576,26 +715,35 @@ function disarm() {
 
 function updateFailbackState(s) {
   if (!s) return;
+  const prov = providersOf(s);
   if (armed && (lastMode !== null && lastMode !== s.mode)) disarm();
   const ready = primaryReadiness(s);
   const badge = $("readyBadge");
   badge.textContent = ready.label;
   badge.className = "ready " + (ready.healthy ? "ok" : "wait");
-  if (armed && (!ready.healthy || s.mode !== "failed_over")) disarm();
+  if (armed && s.mode !== "failed_over") disarm();
   $("fbCancel").hidden = !armed;
   if (!s.actions_enabled) {
     $("token").disabled = true;
     $("fbBtn").disabled = true;
+    $("drillBtn").disabled = true;
     $("fbHint").textContent = "Operator actions are off. Start the orchestrator with UI_TOKEN to enable them.";
+    renderProposals(s);
     return;
   }
   $("token").disabled = false;
   const tokenOk = $("token").value.trim().length > 0;
-  const canAct = s.mode === "failed_over" && ready.healthy;
-  $("fbBtn").disabled = pending ? true : armed ? false : !(canAct && tokenOk);
-  $("fbHint").textContent = !canAct
-    ? (!ready.healthy ? `Primary still failing — last check ${fmtTime(ready.check && ready.check.t)}.` : "Available after a failover, when AWS works again.")
-    : "AWS can take traffic again once its health check passes.";
+  const inFailedOver = s.mode === "failed_over";
+  $("fbBtn").disabled = pending ? true : armed ? false : !(inFailedOver && tokenOk);
+  $("drillBtn").disabled = drillPending || pending || !(s.mode === "monitoring" && tokenOk);
+  $("fbHint").textContent = !inFailedOver
+    ? (s.mode === "monitoring"
+        ? `Primary (${prov.primary}) is active. You can run a safe DR drill without touching cloud VMs or DNS.`
+        : `Failback is available after a failover, when ${prov.primary} works again.`)
+    : (ready.healthy
+        ? `${prov.primary} is healthy and ready to take traffic again.`
+        : `Primary health check has not passed yet — the server will verify ${prov.primary} before switching DNS.`);
+  renderProposals(s);
 }
 
 async function poll() {
@@ -647,8 +795,9 @@ $("clearToken").addEventListener("click", () => {
 $("moreEvents").addEventListener("click", () => { showAllEvents = !showAllEvents; if (last) render(last); });
 $("copyDns").addEventListener("click", async () => {
   if (!last) return;
+  const prov = providersOf(last);
   try { await navigator.clipboard.writeText(last.dns.target || ""); announce("DNS target copied."); }
-  catch (e) { announce("Copy failed. Select the value on the Cloudflare node."); }
+  catch (e) { announce(`Copy failed. Select the value on the ${prov.dnsTitle} node.`); }
 });
 $("fbCancel").addEventListener("click", () => {
   disarm();
@@ -662,14 +811,15 @@ $("fbForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const btn = $("fbBtn"), msg = $("fbMsg");
   if (pending || !last) return;
+  const prov = providersOf(last);
   if (!armed) {
-    btn.textContent = "Confirm: move traffic to AWS";
+    btn.textContent = `Confirm: move traffic to ${prov.primary}`;
     btn.classList.add("confirm");
     btn.setAttribute("aria-pressed", "true");
     $("fbCancel").hidden = false;
     msg.className = "msg";
-    msg.textContent = "Armed. Confirming will move live traffic to AWS. Press Escape to cancel.";
-    announce("Armed. Confirming will move live traffic to AWS. Press Escape to cancel.");
+    msg.textContent = `Armed. Confirming will move live traffic to ${prov.primary}. Press Escape to cancel.`;
+    announce(`Armed. Confirming will move live traffic to ${prov.primary}. Press Escape to cancel.`);
     armed = setTimeout(() => { disarm(); msg.textContent = "Confirmation timed out. Nothing was changed."; updateFailbackState(last); }, 5000);
     return;
   }
@@ -698,6 +848,70 @@ $("fbForm").addEventListener("submit", async (e) => {
     pending = false;
     btn.classList.remove("busy");
     btn.textContent = "Return traffic to primary";
+  }
+  poll();
+});
+
+$("drillBtn").addEventListener("click", async () => {
+  const btn = $("drillBtn"), msg = $("fbMsg");
+  if (drillPending || pending || !last) return;
+  drillPending = true;
+  btn.disabled = true;
+  msg.className = "msg";
+  msg.textContent = "Starting DR drill…";
+  try {
+    const r = await fetch("/api/drill", { method: "POST", headers: { "X-Bifrost-Token": $("token").value } });
+    let data = {};
+    try { data = await r.json(); } catch (err) {}
+    if (!r.ok || !data.ok) {
+      msg.className = "msg err";
+      msg.textContent = data.message || `DR drill failed (HTTP ${r.status}).`;
+    } else {
+      msg.className = "msg ok";
+      msg.textContent = data.message || "DR drill started (no cloud or DNS changes).";
+    }
+  } catch (err) {
+    msg.className = "msg err";
+    msg.textContent = "DR drill request did not reach the orchestrator.";
+  } finally {
+    drillPending = false;
+    updateFailbackState(last);
+  }
+  poll();
+});
+
+$("proposalsList").addEventListener("click", async (e) => {
+  const btn = e.target instanceof Element ? e.target.closest("button[data-prop-id][data-prop-verb]") : null;
+  if (!btn || btn.disabled || propPending) return;
+  const propId = btn.getAttribute("data-prop-id") || "";
+  const verb = btn.getAttribute("data-prop-verb") || "";
+  if (!/^prop-[0-9a-f]{12}$/.test(propId) || (verb !== "approve" && verb !== "reject")) return;
+  const msg = $("propMsg");
+  propPending = true;
+  if (last) renderProposals(last);
+  msg.className = "msg";
+  msg.textContent = verb === "approve" ? `Approving ${propId}…` : `Rejecting ${propId}…`;
+  try {
+    const r = await fetch(`/api/proposals/${encodeURIComponent(propId)}/${verb}`, {
+      method: "POST",
+      headers: { "X-Bifrost-Token": $("token").value, "Content-Type": "application/json" },
+      body: JSON.stringify({ note: "" }),
+    });
+    let data = {};
+    try { data = await r.json(); } catch (err) {}
+    if (!r.ok || !data.ok) {
+      msg.className = "msg err";
+      msg.textContent = data.message || `Proposal ${verb} failed (HTTP ${r.status}).`;
+    } else {
+      msg.className = "msg ok";
+      msg.textContent = data.message || `Proposal ${propId} ${verb}d.`;
+    }
+  } catch (err) {
+    msg.className = "msg err";
+    msg.textContent = "Proposal decision request did not reach the orchestrator.";
+  } finally {
+    propPending = false;
+    if (last) renderProposals(last);
   }
   poll();
 });

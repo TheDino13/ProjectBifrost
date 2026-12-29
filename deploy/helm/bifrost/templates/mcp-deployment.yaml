@@ -1,0 +1,141 @@
+{{- if .Values.mcp.enabled }}
+{{- if not .Values.mcp.secret.existingSecret }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "bifrost.mcpSecretName" . }}
+  labels:
+    {{- include "bifrost.mcpLabels" . | nindent 4 }}
+type: Opaque
+stringData:
+  BIFROST_MCP_HTTP_TOKEN: {{ .Values.mcp.secret.httpToken | quote }}
+  {{- if .Values.mcp.secret.proposeToken }}
+  BIFROST_MCP_PROPOSE_TOKEN: {{ .Values.mcp.secret.proposeToken | quote }}
+  {{- end }}
+---
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "bifrost.fullname" . }}-mcp
+  labels:
+    {{- include "bifrost.mcpLabels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.mcp.replicas }}
+  selector:
+    matchLabels:
+      {{- include "bifrost.mcpSelectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "bifrost.mcpSelectorLabels" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.mcp.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: mcp
+          image: "{{ .Values.mcp.image.repository }}:{{ .Values.mcp.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.mcp.image.pullPolicy }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            - name: mcp
+              containerPort: 8081
+              protocol: TCP
+          # Security boundary: ZERO cloud credentials, ZERO UI_TOKEN, ZERO /data or /app/tofu mounts.
+          env:
+            - name: BIFROST_URL
+              value: "http://{{ include "bifrost.fullname" . }}:{{ .Values.service.uiPort }}"
+            - name: BIFROST_MCP_POLICY
+              value: {{ .Values.mcp.policy | quote }}
+            - name: BIFROST_MCP_TRANSPORT
+              value: "http"
+            - name: BIFROST_MCP_HOST
+              value: "0.0.0.0"
+            - name: BIFROST_MCP_PORT
+              value: "8081"
+            - name: BIFROST_MCP_READ_RPM
+              value: {{ .Values.mcp.readRpm | quote }}
+            - name: BIFROST_MCP_PROPOSE_RPM
+              value: {{ .Values.mcp.proposeRpm | quote }}
+            - name: BIFROST_MCP_AUDIT_STDERR
+              value: {{ ternary "1" "0" .Values.mcp.auditStderr | quote }}
+            - name: BIFROST_MCP_HTTP_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "bifrost.mcpSecretName" . }}
+                  key: BIFROST_MCP_HTTP_TOKEN
+            - name: BIFROST_MCP_PROPOSE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "bifrost.mcpSecretName" . }}
+                  key: BIFROST_MCP_PROPOSE_TOKEN
+                  optional: true
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: mcp
+            initialDelaySeconds: 5
+            periodSeconds: 30
+            timeoutSeconds: 3
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: mcp
+            initialDelaySeconds: 3
+            periodSeconds: 10
+            timeoutSeconds: 3
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          {{- with .Values.mcp.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
+      {{- with .Values.mcp.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.mcp.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.mcp.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "bifrost.fullname" . }}-mcp
+  labels:
+    {{- include "bifrost.mcpLabels" . | nindent 4 }}
+spec:
+  type: {{ .Values.mcp.service.type }}
+  ports:
+    - name: mcp
+      port: {{ .Values.mcp.service.port }}
+      targetPort: mcp
+      protocol: TCP
+  selector:
+    {{- include "bifrost.mcpSelectorLabels" . | nindent 4 }}
+{{- end }}

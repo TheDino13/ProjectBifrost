@@ -1,0 +1,18 @@
+apiVersion: v2
+name: bifrost
+description: Automated multi-cloud failover orchestrator with optional sandboxed MCP server
+type: application
+version: 2.0.0
+appVersion: "2.0.0"
+keywords:
+  - failover
+  - multi-cloud
+  - disaster-recovery
+  - opentofu
+  - mcp
+  - sre
+home: https://github.com/ProjectBifrost/bifrost
+sources:
+  - https://github.com/ProjectBifrost/bifrost
+maintainers:
+  - name: Project Bifrost Maintainers

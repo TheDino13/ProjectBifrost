@@ -1,0 +1,49 @@
+#cloud-config
+# Project Bifrost — Backup server with Caddy (automatic Let's Encrypt HTTPS on 80/443).
+# Usage: copy and replace `failover.example.com` and upstream `127.0.0.1:8000` with your service,
+# then set TF_VAR_cloud_init_file=/app/cloud-init/caddy-https.yaml
+package_update: true
+package_upgrade: false
+
+packages:
+  - ca-certificates
+  - curl
+  - ufw
+  - debian-keyring
+  - debian-archive-keyring
+  - apt-transport-https
+
+write_files:
+  - path: /etc/caddy/Caddyfile
+    permissions: "0644"
+    content: |
+      # HTTP /health remains reachable by IP before DNS switches so Bifrost can verify readiness.
+      :80 {
+        handle /health {
+          respond "healthy" 200
+        }
+        handle {
+          redir https://{host}{uri} permanent
+        }
+      }
+
+      # Replace with your public domain (CF_DOMAIN / DNS_DOMAIN) for automatic Let's Encrypt TLS:
+      failover.example.com {
+        handle /health {
+          respond "healthy" 200
+        }
+        # Replace with `reverse_proxy 127.0.0.1:8000` for your application backend:
+        respond "Bifrost HTTPS backup node active" 200
+      }
+
+runcmd:
+  - ufw default deny incoming
+  - ufw default allow outgoing
+  - ufw allow 80/tcp
+  - ufw allow 443/tcp
+  - ufw --force enable
+  - curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+  - curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' -o /etc/apt/sources.list.d/caddy-stable.list
+  - apt-get update
+  - apt-get install -y caddy
+  - systemctl enable --now caddy

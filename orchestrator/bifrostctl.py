@@ -34,15 +34,34 @@ from rich.live import Live
 from rich.markup import escape
 from rich.text import Text
 
-VERSION = "1.0.0"
+VERSION = "2.0.0"
 API_VERSION = "1"
 DOCS = "README.md (section 5) and `bifrostctl guide`"
 MODES = ("monitoring", "failover_in_progress", "failed_over", "failback_in_progress")
+PROPOSAL_STATUSES = ("all", "pending", "approved", "rejected", "expired", "failed")
 REQUIRED = ("PRIMARY_ENDPOINT", "CF_API_TOKEN", "CF_ZONE_ID", "CF_RECORD_ID", "CF_DOMAIN",
             "OVH_PROJECT_ID", "OVH_APPLICATION_KEY", "OVH_APPLICATION_SECRET", "OVH_CONSUMER_KEY")
-SECRETS = ("CF_API_TOKEN", "OVH_APPLICATION_SECRET", "OVH_CONSUMER_KEY", "UI_TOKEN", "BIFROST_TOKEN")
-DEFAULTS = {"UI_PORT": "8080", "DNS_TTL": "60", "ALERTMANAGER_URL": "http://127.0.0.1:9093",
-            "OVH_ENDPOINT": "ovh-eu", "TF_VAR_region": "GRA11", "TF_VAR_flavor_name": "b3-8"}
+SECRETS = (
+    "CF_API_TOKEN", "OVH_APPLICATION_SECRET", "OVH_CONSUMER_KEY", "UI_TOKEN", "BIFROST_TOKEN",
+    "MCP_PROPOSE_TOKEN", "NOTIFY_TELEGRAM_BOT_TOKEN", "NOTIFY_WEBHOOK_TOKEN",
+    "HCLOUD_TOKEN", "DIGITALOCEAN_TOKEN", "VULTR_API_KEY", "LINODE_TOKEN",
+    "AWS_SECRET_ACCESS_KEY", "SCW_SECRET_KEY", "HETZNER_DNS_API_TOKEN", "DO_API_TOKEN", "DNS_WEBHOOK_TOKEN",
+)
+DEFAULTS = {
+    "UI_PORT": "8080", "DNS_TTL": "60", "ALERTMANAGER_URL": "http://127.0.0.1:9093",
+    "OVH_ENDPOINT": "ovh-eu", "TF_VAR_region": "GRA11", "TF_VAR_flavor_name": "b3-8",
+    "PRIMARY_PROVIDER": "AWS", "BACKUP_PROVIDER": "ovh", "DNS_PROVIDER": "cloudflare",
+    "DRY_RUN": "false", "STATE_FILE": "state.json", "PROPOSALS_FILE": "proposals.json",
+}
+DNS_LABELS = {
+    "cloudflare": "Cloudflare", "route53": "Route 53", "hetzner": "Hetzner DNS",
+    "digitalocean": "DigitalOcean DNS", "webhook": "Webhook DNS",
+}
+INSTANCE_RESOURCE_TYPES = {
+    "ovh_cloud_project_instance", "hcloud_server", "digitalocean_droplet", "aws_instance",
+    "google_compute_instance", "azurerm_linux_virtual_machine", "vultr_instance",
+    "linode_instance", "scaleway_instance_server",
+}
 
 out = Console(highlight=False, soft_wrap=True)                 # stdout: requested data only
 err = Console(stderr=True, highlight=False, soft_wrap=True)    # stderr: everything else
@@ -99,8 +118,20 @@ class Config:
 
     @staticmethod
     def known():
-        return set(REQUIRED) | set(DEFAULTS) | {"PRIMARY_IP", "UI_TOKEN", "UI_HOST", "TOFU_DIR", "CHECK_INTERVAL_SEC",
-                                                "FAILURE_THRESHOLD", "FAILBACK_DRAIN_SEC", "ORCHESTRATOR_METRICS_TARGET"}
+        return set(REQUIRED) | set(DEFAULTS) | set(SECRETS) | {
+            "PRIMARY_IP", "UI_TOKEN", "UI_HOST", "TOFU_DIR", "CHECK_INTERVAL_SEC",
+            "FAILURE_THRESHOLD", "FAILBACK_DRAIN_SEC", "ORCHESTRATOR_METRICS_TARGET",
+            "PRIMARY_PROVIDER", "BACKUP_PROVIDER", "DNS_PROVIDER", "DNS_DOMAIN", "DRY_RUN",
+            "MCP_PROPOSE_TOKEN", "PROPOSAL_TTL_SEC", "STATE_FILE", "PROPOSALS_FILE",
+            "EVENTS_FILE", "LOG_FILE", "HEALTH_TIMEOUT_SEC", "BACKUP_HEALTH_PATH",
+            "BACKUP_READY_TIMEOUT_SEC", "BACKUP_READY_POLL_SEC", "METRICS_PORT",
+            "NOTIFY_SLACK_WEBHOOK", "NOTIFY_DISCORD_WEBHOOK", "NOTIFY_TELEGRAM_BOT_TOKEN",
+            "NOTIFY_TELEGRAM_CHAT_ID", "NOTIFY_WEBHOOK_URL", "NOTIFY_WEBHOOK_TOKEN",
+            "AWS_ACCESS_KEY_ID", "AWS_SESSION_TOKEN", "ROUTE53_HOSTED_ZONE_ID",
+            "HETZNER_DNS_ZONE_ID", "HETZNER_DNS_RECORD_ID", "HETZNER_DNS_RECORD_NAME",
+            "DO_DNS_DOMAIN", "DO_DNS_RECORD_ID", "DNS_WEBHOOK_URL", "DNS_WEBHOOK_METHOD",
+            "SCW_ACCESS_KEY",
+        }
 
     def _merge(self, data: dict, origin: str):
         for k, v in data.items():
@@ -164,9 +195,16 @@ def ovh_get(cfg: Config, path: str, timeout: float = 10):
     return http_json("GET", url, headers, timeout)
 
 
-def api(cfg: Config, path: str, method: str = "GET", token: str = "") -> tuple[int, dict]:
+def api(cfg: Config, path: str, method: str = "GET", token: str = "", body: dict | None = None) -> tuple[int, dict]:
+    headers = {}
+    if token:
+        headers["X-Bifrost-Token"] = token
+    raw_body = None
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+        raw_body = json.dumps(body).encode("utf-8")
     try:
-        return http_json(method, cfg.url.rstrip("/") + path, {"X-Bifrost-Token": token} if token else {})
+        return http_json(method, cfg.url.rstrip("/") + path, headers, body=raw_body)
     except (urllib.error.URLError, OSError) as e:
         raise CliError(f"orchestrator is not reachable at {cfg.url} ({getattr(e, 'reason', e)})",
                        "orchestrator_unreachable", 1, "docker compose up -d   (then: bifrostctl config check)", True)
@@ -217,21 +255,52 @@ STAGE_TEXT = {"none": ("planned", "not created"), "creating": ("creating", "crea
               "draining": ("created", "draining clients"), "removing": ("destroying", "removing (OpenTofu)")}
 
 
+def is_instance_resource(rtype: str) -> bool:
+    return rtype in INSTANCE_RESOURCE_TYPES or rtype.endswith(("_instance", "_server", "_droplet", "_virtual_machine"))
+
+
+def short_resource_kind(rtype: str) -> str:
+    for prefix in (
+        "ovh_cloud_project_", "google_compute_", "azurerm_linux_", "scaleway_instance_",
+        "digitalocean_", "hcloud_", "linode_", "vultr_", "aws_",
+    ):
+        if rtype.startswith(prefix):
+            return rtype[len(prefix):]
+    return rtype
+
+
+def providers_of(s: dict) -> tuple[str, str, str, str]:
+    """Returns (primary_label, backup_label, dns_label, dns_title)."""
+    p = s.get("providers") or {}
+    primary = p.get("primary") or "AWS"
+    backup = p.get("backup_label") or p.get("backup") or "OVHcloud"
+    dns_raw = p.get("dns") or (s.get("dns") or {}).get("provider") or "cloudflare"
+    dns_label = DNS_LABELS.get(str(dns_raw).lower(), str(dns_raw) or "Cloudflare")
+    dns_title = dns_label if dns_label.lower().endswith("dns") else f"{dns_label} DNS"
+    return primary, backup, dns_label, dns_title
+
+
 def header(s: dict) -> list[str]:
     mode = s.get("mode", "monitoring")
     color, label, title = MODE_STYLE.get(mode, ("white", mode.upper(), ""))
     if mode == "monitoring" and s.get("consecutive_failures"):
         color, title = "yellow", "Primary health check is failing"
-    lines = [f"[bold]Bifrost[/]  {escape(s.get('dns', {}).get('domain', '–'))}   [dim]{fmt_time(s.get('time'))}[/]",
+    dry = "  [bold yellow]\\[DRY RUN][/]" if s.get("dry_run") else ""
+    lines = [f"[bold]Bifrost[/]  {escape(s.get('dns', {}).get('domain', '–'))}{dry}   [dim]{fmt_time(s.get('time'))}[/]",
              f"[{color}]● {label}[/]  {title}"]
     if s.get("phase"):
         lines.append(f"  [yellow]◐[/] current step: {escape(s['phase'])}")
+    pending_proposals = int(s.get("proposals_pending") or 0)
+    if pending_proposals:
+        noun_str = "proposal" if pending_proposals == 1 else "proposals"
+        lines.append(f"  [yellow]![/] {pending_proposals} pending {noun_str}  [dim](bifrostctl proposals list)[/]")
     return lines
 
 
 def render_map(s: dict) -> list[str]:
     """Topology of the system with the active route of the traffic."""
     primary, backup, dns = s.get("primary", {}), s.get("backup", {}), s.get("dns", {})
+    primary_label, backup_label, _, dns_title = providers_of(s)
     stage = backup.get("stage") or ("active" if s.get("mode") == "failed_over" else "none")
     to_backup = bool(backup.get("ip")) and dns.get("target") == backup.get("ip")
     switching = stage == "switching"
@@ -239,21 +308,19 @@ def render_map(s: dict) -> list[str]:
     right = "[blue]║[/]" if to_backup else ("[yellow]┆[/]" if switching else "[dim]┆[/]")
     p_up = primary.get("up")
     p_state = {True: "[green]● healthy[/]", False: "[red]● failing[/]"}.get(p_up, "[dim]● unknown[/]")
-    if s.get("mode") == "failed_over":
-        p_state = "[red]● failing[/] [dim](not checked)[/]"
     b_icon, b_text = STAGE_TEXT.get(stage, ("planned", stage))
     b_color = {"created": "green", "creating": "yellow", "destroying": "yellow"}.get(b_icon, "dim")
-    plan_server = next((r for r in s.get("plan", {}).get("resources", []) if r.get("type") == "ovh_cloud_project_instance"), None)
+    plan_server = next((r for r in s.get("plan", {}).get("resources", []) if is_instance_resource(r.get("type", ""))), None)
     b_detail = escape(backup.get("ip") or (plan_server or {}).get("details", "").split(" · cloud-init")[0] or "–")
     pad = lambda markup, width: markup + " " * max(0, width - len(Text.from_markup(markup).plain))
     return [
         "                       clients",
         "                          │",
-        f"            Cloudflare DNS · TTL {dns.get('ttl', '–')} s",
+        f"            {escape(dns_title)} · TTL {dns.get('ttl', '–')} s",
         f"            → {escape(dns.get('target') or '–')}",
         "            ┌─────────────┴─────────────┐",
         f"            {left}                           {right}" + ("   [yellow]switching…[/]" if switching else ""),
-        pad("     AWS · primary", 31) + "OVHcloud · backup",
+        pad(f"     {escape(primary_label)} · primary", 31) + f"{escape(backup_label)} · backup",
         pad(f"     {escape(primary.get('ip') or '–')}", 31) + b_detail,
         pad(f"     {p_state}", 31) + f"[{b_color}]● {b_text}[/]",
     ]
@@ -262,19 +329,23 @@ def render_map(s: dict) -> list[str]:
 def render_plan(s: dict) -> list[str]:
     """Blueprint of the backup infrastructure from `tofu plan`, with live status of each resource."""
     plan, res = s.get("plan") or {}, s.get("resources") or {}
+    _, backup_label, _, _ = providers_of(s)
+    backup_slug = str((s.get("providers") or {}).get("backup") or "ovh").lower()
     if not plan.get("ok"):
+        guide_topic = "ovh" if backup_slug == "ovh" else "providers"
         return [f"[red]✗[/] no blueprint: {escape(plan.get('error', 'tofu plan has not run'))}",
-                "  fix: bifrostctl config check   ·   bifrostctl guide ovh"]
+                f"  fix: bifrostctl config check   ·   bifrostctl guide {guide_topic}"]
     items = plan.get("resources", [])
     creates = sum(r["action"] == "create" for r in items)
     lines = [f"Backup blueprint  [dim]tofu plan {fmt_time(plan.get('generated_at'))} · "
-             f"{creates} to create · {len(items) - creates} existing[/]", "OVHcloud"]
+             f"{creates} to create · {len(items) - creates} existing[/]", escape(backup_label)]
     for i, r in enumerate(items):
         last = i == len(items) - 1
         status = res.get(r["address"], "created" if r["action"] == "exists" else "planned")
-        kind = r["type"].replace("ovh_cloud_project_", "")
-        lines.append(f"{'└──' if last else '├──'} {ICON.get(status, '○')} {kind:<9} {escape(r['name']):<20} [dim]{escape(r['details'])}[/]")
-        if kind == "instance":
+        rtype = r.get("type", "")
+        kind = short_resource_kind(rtype)
+        lines.append(f"{'└──' if last else '├──'} {ICON.get(status, '○')} {escape(kind):<9} {escape(r['name']):<20} [dim]{escape(r['details'])}[/]")
+        if is_instance_resource(rtype):
             stage = (s.get("backup") or {}).get("stage", "none")
             hc = {"booting": "running", "ready": "created", "switching": "created", "active": "created",
                   "draining": "created"}.get(stage, "pending")
@@ -284,14 +355,15 @@ def render_plan(s: dict) -> list[str]:
 
 def failover_steps(s: dict) -> list[str]:
     mode, stage = s.get("mode"), (s.get("backup") or {}).get("stage", "none")
+    primary_label, _, dns_label, _ = providers_of(s)
     n, t = s.get("consecutive_failures", 0), s.get("failure_threshold", 3)
     f = s.get("last_failover") or {}
     if mode == "failback_in_progress":
         phase = s.get("phase", "")
         order = ["checking primary", "updating DNS", "draining", "removing backup"]
         cur = next((i for i, p in enumerate(order) if phase.startswith(p)), 0)
-        names = ["check primary", "DNS back to AWS", "drain clients", "remove backup"]
-        return ["Failback"] + [f"  {ICON['created' if i < cur else 'running' if i == cur else 'pending']} {names[i]}" for i in range(4)]
+        names = ["check primary", f"DNS back to {primary_label}", "drain clients", "remove backup"]
+        return ["Failback"] + [f"  {ICON['created' if i < cur else 'running' if i == cur else 'pending']} {escape(names[i])}" for i in range(4)]
     if mode == "failover_in_progress" or (mode == "failed_over" and f):
         idx = {"creating": 1, "booting": 2, "ready": 3, "switching": 3, "active": 4}.get(stage, 1 if mode != "failed_over" else 4)
         detect = None
@@ -301,9 +373,9 @@ def failover_steps(s: dict) -> list[str]:
         rows = [("detection", f"{n}/{t} failed checks", fmt_sec(detect) if done else ""),
                 ("provisioning", "OpenTofu apply", fmt_sec(f.get("provision_seconds")) if done else ""),
                 ("backup ready", "waiting for /health", fmt_sec(f.get("backup_ready_seconds")) if done else ""),
-                ("DNS switch", "Cloudflare A record", fmt_sec(f.get("dns_update_seconds")) if done else "")]
+                ("DNS switch", f"{dns_label} A record", fmt_sec(f.get("dns_update_seconds")) if done else "")]
         title = f"Failover  [dim]total {fmt_sec(f.get('sequence_seconds'))}[/]" if done else "Failover"
-        return [title] + [f"  {ICON['created' if i < idx else 'running' if i == idx else 'pending']} {a:<13} [dim]{b:<22}[/] {c}"
+        return [title] + [f"  {ICON['created' if i < idx else 'running' if i == idx else 'pending']} {a:<13} [dim]{escape(b):<22}[/] {c}"
                           for i, (a, b, c) in enumerate(rows)]
     blocks = "".join("[red]■[/]" if i < n else "[dim]□[/]" for i in range(min(t, 20)))
     return [f"Detection {blocks} {n}/{t} failed checks" + (f", first at {fmt_time(s.get('first_failure_at'))}" if s.get("first_failure_at") else "")]
@@ -315,9 +387,10 @@ def checks_bar(s: dict) -> str:
 
 
 def dashboard(s: dict) -> list[str]:
+    primary_label, _, _, _ = providers_of(s)
     lines = header(s) + [""] + render_map(s) + [""] + failover_steps(s) + [""] + render_plan(s) + ["", checks_bar(s)]
     if s.get("mode") == "failed_over":
-        lines += ["", "[yellow]When AWS works again: bifrostctl failback start[/]"]
+        lines += ["", f"[yellow]When {escape(primary_label)} works again: bifrostctl failback start[/]"]
     return lines
 
 
@@ -395,13 +468,20 @@ def cmd_infra_map(args, cfg):
 
 def cmd_infra_plan(args, cfg):
     if args.refresh:
-        api(cfg, "/api/plan", "POST")
-        err.print("[dim]running tofu plan …[/]") if err.is_terminal else None
+        token = operator_token(args, cfg)
         before = get_status(cfg).get("plan", {}).get("generated_at")
+        code, data = api(cfg, "/api/plan", "POST", token)
+        if code in (401, 403):
+            raise CliError(data.get("message", "unauthorized"), "unauthorized", 3,
+                           "export UI_TOKEN=<token from .env>   (or --token-file <path>)")
+        if code not in (200, 202):
+            raise CliError(data.get("message", f"HTTP {code}"), "precondition_failed", 5,
+                           "bifrostctl infra plan", True)
+        err.print("[dim]running tofu plan …[/]") if err.is_terminal else None
         for _ in range(60):
-            time.sleep(1)
             if get_status(cfg).get("plan", {}).get("generated_at") != before:
                 break
+            time.sleep(1)
     s = get_status(cfg)
     if args.json:
         return emit_json({"plan": s.get("plan"), "resources": s.get("resources")})
@@ -418,6 +498,9 @@ def event_record(e: dict) -> dict:
     if e.get("event") == "FAILBACK_COMPLETED":
         return {"time": e.get("timestamp"), "event": "failback", "target": e.get("primary_ip"), "seconds": e.get("failback_seconds"),
                 "backup_destroyed": e.get("backup_destroyed")}
+    if e.get("event") == "DRILL_COMPLETED":
+        return {"time": e.get("timestamp"), "event": "drill", "target": e.get("dns_domain") or e.get("primary_ip") or "",
+                "seconds": e.get("drill_seconds"), "plan_ok": e.get("plan_ok"), "planned_resources": e.get("planned_resources")}
     return {"time": e.get("timestamp"), "event": str(e.get("event", "")).lower()}
 
 
@@ -427,14 +510,120 @@ def cmd_events_list(args, cfg):
         return emit_json(records)
     if not records:
         if out.is_terminal:
-            err.print("No events yet. A failover or failback will be listed here.")
+            err.print("No events yet. A failover, failback or DR drill will be listed here.")
         return
     for r in records:
         if args.plain:
             print(f"{r['time']}\t{r['event']}\t{r.get('target', '')}\t{r.get('seconds', '')}")
+        elif r["event"] == "drill":
+            plan_info = f"plan ok ({r.get('planned_resources', 0)} resources)" if r.get("plan_ok") else "plan not ready"
+            out.print(f"{fmt_time(r['time'])}  {'drill':<9} → {escape(str(r.get('target') or '–'))}  in {fmt_sec(r.get('seconds'))}, {plan_info}")
         else:
             extra = "" if r["event"] != "failback" else (", backup removed" if r.get("backup_destroyed") else ", [red]backup NOT removed[/]")
             out.print(f"{fmt_time(r['time'])}  {r['event']:<9} → {escape(str(r.get('target')))}  in {fmt_sec(r.get('seconds'))}{extra}")
+
+
+# ── proposals ──────────────────────────────────────────────────────────────────
+
+PROPOSAL_STYLE = {
+    "pending": "[yellow]○ pending[/]",
+    "approved": "[green]✓ approved[/]",
+    "rejected": "[dim]✗ rejected[/]",
+    "expired": "[dim]– expired[/]",
+    "failed": "[red]✗ failed[/]",
+}
+
+
+def cmd_proposals_list(args, cfg):
+    code, data = api(cfg, "/api/proposals")
+    if code != 200:
+        raise CliError(data.get("message", f"unexpected answer {code} from /api/proposals"), "bad_response", 1,
+                       "bifrostctl system status", True)
+    items = data.get("proposals") if isinstance(data, dict) else []
+    if not isinstance(items, list):
+        items = []
+    if args.status and args.status != "all":
+        items = [p for p in items if p.get("status") == args.status]
+    items = items[: max(1, args.limit)]
+    if args.json:
+        return emit_json(items)
+    if not items:
+        if out.is_terminal:
+            err.print("No proposals found.")
+        return
+    for p in items:
+        if args.plain:
+            print("\t".join(str(p.get(k) or "") for k in ("id", "status", "action", "actor", "expires_at", "reason")))
+        else:
+            st = PROPOSAL_STYLE.get(p.get("status", ""), escape(str(p.get("status", ""))))
+            ts = fmt_time(p.get("expires_at") if p.get("status") == "pending" else p.get("decided_at") or p.get("created_at"))
+            ts_label = "expires" if p.get("status") == "pending" else "at"
+            out.print(f"{escape(str(p.get('id', '')))}  {st}  [bold]{escape(str(p.get('action', '')))}[/]  "
+                      f"by {escape(str(p.get('actor', '')))}  [dim]{ts_label} {ts}[/]")
+            if p.get("reason"):
+                out.print(f"  reason: {escape(str(p['reason']))}")
+            if p.get("result_message"):
+                out.print(f"  [dim]result: {escape(str(p['result_message']))}[/]")
+
+
+def cmd_proposals_approve(args, cfg):
+    if not args.yes:
+        if not can_prompt(args):
+            raise CliError("confirmation required in non-interactive mode", "confirmation_required", 2,
+                           f"bifrostctl proposals approve {args.proposal_id} --yes")
+        if input(f"Approve and execute proposal {args.proposal_id}? [y/N] ").strip().lower() != "y":
+            err.print("Cancelled, proposal left pending.")
+            return
+    token = operator_token(args, cfg)
+    code, data = api(cfg, f"/api/proposals/{args.proposal_id}/approve", "POST", token, {"note": args.note or ""})
+    if code in (401, 403):
+        raise CliError(data.get("message", "unauthorized"), "unauthorized", 3,
+                       "export UI_TOKEN=<token from .env>   (or --token-file <path>)")
+    if code == 404:
+        raise CliError(data.get("message", f"proposal {args.proposal_id} not found"), "not_found", 4,
+                       "bifrostctl proposals list")
+    if code == 409:
+        raise CliError(data.get("message", f"HTTP {code}"), "precondition_failed", 5, "bifrostctl proposals list")
+    if code not in (200, 202):
+        raise CliError(data.get("message", f"HTTP {code}"), "error", 1, "bifrostctl proposals list")
+    if args.json:
+        return emit_json(data)
+    out.print(f"[green]✓[/] approved {escape(args.proposal_id)}: {escape(data.get('message', 'started'))}")
+
+
+def cmd_proposals_reject(args, cfg):
+    token = operator_token(args, cfg)
+    code, data = api(cfg, f"/api/proposals/{args.proposal_id}/reject", "POST", token, {"note": args.note or ""})
+    if code in (401, 403):
+        raise CliError(data.get("message", "unauthorized"), "unauthorized", 3,
+                       "export UI_TOKEN=<token from .env>   (or --token-file <path>)")
+    if code == 404:
+        raise CliError(data.get("message", f"proposal {args.proposal_id} not found"), "not_found", 4,
+                       "bifrostctl proposals list")
+    if code == 409:
+        raise CliError(data.get("message", f"HTTP {code}"), "precondition_failed", 5, "bifrostctl proposals list")
+    if code != 200:
+        raise CliError(data.get("message", f"HTTP {code}"), "error", 1, "bifrostctl proposals list")
+    if args.json:
+        return emit_json(data)
+    out.print(f"[green]✓[/] rejected {escape(args.proposal_id)}: {escape(data.get('message', 'rejected'))}")
+
+
+# ── drill ──────────────────────────────────────────────────────────────────────
+
+def cmd_drill_start(args, cfg):
+    token = operator_token(args, cfg)
+    code, data = api(cfg, "/api/drill", "POST", token)
+    if code in (401, 403):
+        raise CliError(data.get("message", "unauthorized"), "unauthorized", 3,
+                       "export UI_TOKEN=<token from .env>   (or --token-file <path>)")
+    if code == 409:
+        raise CliError(data.get("message", f"HTTP {code}"), "precondition_failed", 5, "bifrostctl system status")
+    if code not in (200, 202):
+        raise CliError(data.get("message", f"HTTP {code}"), "error", 1, "bifrostctl system status")
+    if args.json:
+        return emit_json(data)
+    out.print(f"[green]✓[/] {escape(data.get('message', 'DR drill started'))}")
 
 
 # ── failback ───────────────────────────────────────────────────────────────────
@@ -449,11 +638,14 @@ def cmd_failback_start(args, cfg):
         raise CliError(f"failback is possible only after a failover (current mode: {s.get('mode')})",
                        "precondition_failed", 5, "bifrostctl system status")
     backup, dns = s.get("backup", {}), s.get("dns", {})
+    _, backup_label, _, _ = providers_of(s)
+    plan_server = next((r for r in (s.get("plan") or {}).get("resources", []) if is_instance_resource(r.get("type", ""))), None)
+    backup_target = (plan_server or {}).get("address") or f"{backup_label} backup"
     primary_ip = s.get("primary", {}).get("ip")
     change = [f"check   {s.get('primary', {}).get('endpoint')} must answer 200",
               f"dns     {dns.get('domain')} A {backup.get('ip')} → {primary_ip}",
               f"wait    FAILBACK_DRAIN_SEC (default = TTL {dns.get('ttl')} s) for clients with the old record",
-              f"destroy ovh_cloud_project_instance.bifrost_backup ({backup.get('ip')})"]
+              f"destroy {backup_target} ({backup.get('ip')})"]
     if args.preview:
         if args.json:
             return emit_json({"preview": True, "changes": change})
@@ -527,7 +719,7 @@ def atomic_write(path: Path, text: str) -> None:
 def cmd_config_init(args, cfg):
     target = Path(args.file) if args.file != "-" else None
     if target and target.exists() and not args.overwrite and not args.preview:
-        raise CliError(f"{target} already exists", "conflict", 5, f"bifrostctl config init --overwrite   (or: bifrostctl config check)")
+        raise CliError(f"{target} already exists", "conflict", 5, "bifrostctl config init --overwrite   (or: bifrostctl config check)")
     values, interactive = {}, can_prompt(args)
     for key, flag, prompt, secret in INIT_FIELDS:
         value = (getattr(args, flag) if flag else None) or os.environ.get(key, "")
@@ -576,6 +768,58 @@ def tf_default(cfg: Config, var: str) -> str:
         return cfg.get(f"TF_VAR_{var}")
 
 
+BACKUP_REQUIRED = {
+    "ovh": ("OVH_PROJECT_ID", "OVH_APPLICATION_KEY", "OVH_APPLICATION_SECRET", "OVH_CONSUMER_KEY"),
+    "hetzner": ("HCLOUD_TOKEN",),
+    "digitalocean": ("DIGITALOCEAN_TOKEN",),
+    "aws": ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"),
+    "vultr": ("VULTR_API_KEY",),
+    "linode": ("LINODE_TOKEN",),
+    "scaleway": ("SCW_ACCESS_KEY", "SCW_SECRET_KEY"),
+}
+
+DNS_REQUIRED = {
+    "cloudflare": ("CF_API_TOKEN", "CF_ZONE_ID", "CF_RECORD_ID"),
+    "route53": ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "ROUTE53_HOSTED_ZONE_ID"),
+    "hetzner": ("HETZNER_DNS_API_TOKEN", "HETZNER_DNS_ZONE_ID", "HETZNER_DNS_RECORD_ID"),
+    "digitalocean": ("DO_API_TOKEN", "DO_DNS_DOMAIN", "DO_DNS_RECORD_ID"),
+    "webhook": ("DNS_WEBHOOK_URL",),
+}
+
+
+def required_for_providers(cfg: Config) -> tuple[list[str], str, str]:
+    backup_provider = (cfg.get("BACKUP_PROVIDER") or "ovh").strip().lower()
+    dns_provider = (cfg.get("DNS_PROVIDER") or "cloudflare").strip().lower()
+    req = ["PRIMARY_ENDPOINT"]
+    for k in DNS_REQUIRED.get(dns_provider, ()):
+        if k not in req:
+            req.append(k)
+    if dns_provider in ("cloudflare", "route53") and not (cfg.get("DNS_DOMAIN") or cfg.get("CF_DOMAIN")):
+        req.append("CF_DOMAIN" if dns_provider == "cloudflare" else "DNS_DOMAIN")
+    for k in BACKUP_REQUIRED.get(backup_provider, ()):
+        if k not in req:
+            req.append(k)
+    return req, backup_provider, dns_provider
+
+
+def find_provider_module(cfg: Config, backup_provider: str) -> Path | None:
+    if cfg.get("TOFU_DIR"):
+        base = cfg.env_file.parent if cfg.env_file else Path.cwd()
+        explicit = Path(cfg.get("TOFU_DIR"))
+        explicit = explicit if explicit.is_absolute() else base / explicit
+        if explicit.is_dir():
+            return explicit
+    repo_root = Path(__file__).resolve().parent.parent
+    candidates = [repo_root / "tofu" / "providers" / backup_provider]
+    if cfg.env_file:
+        candidates.insert(0, cfg.env_file.parent / "tofu" / "providers" / backup_provider)
+    candidates.append(Path.cwd() / "tofu" / "providers" / backup_provider)
+    for c in candidates:
+        if c.is_dir():
+            return c
+    return None
+
+
 def run_checks(cfg: Config, offline: bool = False) -> list[dict]:
     """All readiness checks. Read-only: nothing is created or changed anywhere."""
     results = []
@@ -583,19 +827,28 @@ def run_checks(cfg: Config, offline: bool = False) -> list[dict]:
     def add(group, name, status, detail, fix=""):
         results.append({"group": group, "check": name, "status": status, "detail": detail, "fix": fix})
 
+    req_keys, backup_provider, dns_provider = required_for_providers(cfg)
+    domain_val = cfg.get("DNS_DOMAIN") or cfg.get("CF_DOMAIN")
+
     # configuration
     if cfg.env_file and cfg.env_file.is_file():
         add("configuration", "env file", "ok", f"{cfg.env_file}")
-    elif all(cfg.get(k) for k in REQUIRED):
+    elif all(cfg.get(k) for k in req_keys):
         add("configuration", "env file", "ok", "values from the environment")
     else:
         add("configuration", "env file", "error", "no .env found", "bifrostctl config init")
-    missing = [k for k in REQUIRED if not cfg.get(k)]
+    missing = [k for k in req_keys if not cfg.get(k)]
     add("configuration", "required values", "error" if missing else "ok",
-        f"missing: {', '.join(missing)}" if missing else "all set", "bifrostctl config init --overwrite" if missing else "")
+        f"missing ({backup_provider}/{dns_provider}): {', '.join(missing)}" if missing else f"all set ({backup_provider} + {dns_provider})",
+        "bifrostctl config init --overwrite" if missing else "")
     add("configuration", "operator token", "ok" if cfg.get("UI_TOKEN") else "warn",
         "set, operator actions enabled" if cfg.get("UI_TOKEN") else "UI_TOKEN empty, interfaces are read-only",
         "" if cfg.get("UI_TOKEN") else "set UI_TOKEN in .env, then: docker compose up -d")
+    if backup_provider != "ovh":
+        mod = find_provider_module(cfg, backup_provider)
+        add("configuration", "provider module", "ok" if mod else "error",
+            f"found {mod}" if mod else f"tofu/providers/{backup_provider} not found",
+            "" if mod else "bifrostctl guide providers")
 
     def net(group, name, fn):
         if offline:
@@ -620,8 +873,8 @@ def run_checks(cfg: Config, offline: bool = False) -> list[dict]:
         if code != 200 or not r:
             return add("cloud access", "DNS record", "error", f"record not found (HTTP {code})", "bifrostctl guide cloudflare")
         problems = []
-        if r.get("name") != cfg.get("CF_DOMAIN"):
-            problems.append(f"name is {r.get('name')}, expected {cfg.get('CF_DOMAIN')}")
+        if r.get("name") != domain_val:
+            problems.append(f"name is {r.get('name')}, expected {domain_val}")
         if r.get("type") != "A":
             problems.append(f"type {r.get('type')}, expected A")
         if r.get("proxied"):
@@ -660,9 +913,11 @@ def run_checks(cfg: Config, offline: bool = False) -> list[dict]:
             f"{cfg.get('PRIMARY_ENDPOINT')} → {code} in {ms} ms", "" if code == 200 else "bifrostctl guide primary")
 
     if not missing:
-        net("cloud access", "Cloudflare token", cloudflare_token)
-        net("cloud access", "DNS record", cloudflare_record)
-        net("cloud access", "OVHcloud API", ovh)
+        if dns_provider == "cloudflare":
+            net("cloud access", "Cloudflare token", cloudflare_token)
+            net("cloud access", "DNS record", cloudflare_record)
+        if backup_provider == "ovh":
+            net("cloud access", "OVHcloud API", ovh)
         net("cloud access", "primary health", primary)
 
     # control node
@@ -784,7 +1039,27 @@ GUIDE = {
         "Common causes: security group closed for port 80, nginx stopped, wrong IP in .env."]),
     "outage": ("Simulate an outage of the primary", [
         "Simulate an outage of the primary (for example stop the instance) and follow it with bifrostctl system watch.",
+        "For a zero-impact simulation: bifrostctl drill start   (or set DRY_RUN=true in .env).",
         "Per run: bctl config check → stop the primary instance → bctl system wait failed_over → bctl failback start"]),
+    "mcp": ("Sandboxed MCP server & AI agent proposals", [
+        "Bifrost includes a sandboxed MCP server (bifrost_mcp) so AI agents can inspect status and suggest actions safely.",
+        "1. Read-only by default: BIFROST_MCP_MODE=readonly exposes only status, blueprint, events, and proposals.",
+        "2. Proposal mode: set MCP_PROPOSE_TOKEN in .env and BIFROST_MCP_MODE=propose on the MCP server.",
+        "   AI agents can propose failback, plan_refresh, or drill — they can NEVER approve or execute mutations.",
+        "3. Human approval: review proposals in the Web UI or via: bifrostctl proposals list",
+        "   Approve with UI_TOKEN: bifrostctl proposals approve <proposal_id>   (or reject: bifrostctl proposals reject <id>)"]),
+    "providers": ("Multi-cloud backup & pluggable DNS providers", [
+        "Backup providers (BACKUP_PROVIDER): ovh, hetzner, digitalocean, aws, gcp, azure, vultr, linode, scaleway.",
+        "Each provider has an OpenTofu module under tofu/providers/<provider> (or override with TOFU_DIR).",
+        "DNS providers (DNS_PROVIDER): cloudflare, route53, hetzner, digitalocean, webhook.",
+        "Set PRIMARY_PROVIDER for dashboard labels (e.g. AWS, Hetzner, On-Prem) and DNS_DOMAIN for the failover hostname.",
+        "Validate any provider combination before deploying: bifrostctl config check"]),
+    "kubernetes": ("Running Bifrost with Kubernetes", [
+        "1. Host the Bifrost control plane outside the primary cluster/cloud so it survives a primary outage.",
+        "2. Point PRIMARY_ENDPOINT at the primary Ingress / LoadBalancer health endpoint and set PRIMARY_IP.",
+        "3. Mount a PersistentVolume for STATE_FILE, EVENTS_FILE and PROPOSALS_FILE to prevent split-brain on pod restarts.",
+        "4. Configure liveness/readiness probes on GET /api/health (:8080) and scrape Prometheus metrics on :9108/metrics.",
+        "5. Store UI_TOKEN, MCP_PROPOSE_TOKEN, DNS tokens and cloud keys in Kubernetes Secrets (never in ConfigMaps)."]),
 }
 
 
@@ -878,10 +1153,37 @@ def build_parser() -> Parser:
     v = verb(infra, "plan", cmd_infra_plan, "blueprint of the backup from tofu plan",
              ["bifrostctl infra plan", "bifrostctl infra plan --refresh", "bifrostctl infra plan --json | jq '.plan.resources[].details'"])
     v.add_argument("--refresh", action="store_true", help="run tofu plan again (after changing tofu/ or TF_VAR_*)")
+    v.add_argument("--token-file", help="read the operator token from this file (used with --refresh)")
+    v.add_argument("--token-stdin", action="store_true", help="read the operator token from stdin (used with --refresh)")
 
-    events = noun("events", "recorded failovers and failbacks")
+    events = noun("events", "recorded failovers, failbacks and drills")
     v = verb(events, "list", cmd_events_list, "list events, newest first", ["bifrostctl events list", "bifrostctl events list --limit 3 --plain"])
     v.add_argument("--limit", type=int, default=10, help="maximum number of events (default 10)")
+
+    proposals = noun("proposals", "human-in-the-loop AI agent proposals")
+    v = verb(proposals, "list", cmd_proposals_list, "list pending and decided proposals",
+             ["bifrostctl proposals list", "bifrostctl proposals list --status pending --json"])
+    v.add_argument("--status", choices=PROPOSAL_STATUSES, default="all", help="filter by status (default all)")
+    v.add_argument("--limit", type=int, default=20, help="maximum number of proposals (default 20)")
+    v = verb(proposals, "approve", cmd_proposals_approve, "approve and execute a pending proposal (requires UI_TOKEN)",
+             ["bifrostctl proposals approve prop-0123456789ab", "UI_TOKEN=… bifrostctl proposals approve prop-0123456789ab --yes"])
+    v.add_argument("proposal_id", help="proposal identifier (e.g. prop-0123456789ab)")
+    v.add_argument("--note", default="", help="optional operator decision note")
+    v.add_argument("-y", "--yes", action="store_true", help="do not ask for confirmation")
+    v.add_argument("--token-file", help="read the operator token from this file")
+    v.add_argument("--token-stdin", action="store_true", help="read the operator token from stdin")
+    v = verb(proposals, "reject", cmd_proposals_reject, "reject a pending proposal (requires UI_TOKEN)",
+             ["bifrostctl proposals reject prop-0123456789ab --note 'maintenance window'"])
+    v.add_argument("proposal_id", help="proposal identifier (e.g. prop-0123456789ab)")
+    v.add_argument("--note", default="", help="optional operator rejection note")
+    v.add_argument("--token-file", help="read the operator token from this file")
+    v.add_argument("--token-stdin", action="store_true", help="read the operator token from stdin")
+
+    drill = noun("drill", "non-destructive disaster recovery drills")
+    v = verb(drill, "start", cmd_drill_start, "start a safe DR drill (no cloud or DNS mutations)",
+             ["UI_TOKEN=… bifrostctl drill start", "bifrostctl drill start --token-file ~/.bifrost-token"])
+    v.add_argument("--token-file", help="read the operator token from this file")
+    v.add_argument("--token-stdin", action="store_true", help="read the operator token from stdin")
 
     failback = noun("failback", "return the traffic to the primary")
     v = verb(failback, "start", cmd_failback_start, "start the failback (asks for confirmation)",

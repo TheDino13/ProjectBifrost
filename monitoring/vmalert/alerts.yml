@@ -37,7 +37,7 @@ groups:
           severity: critical
         annotations:
           summary: "Traffic is served by the backup (OVHcloud)"
-          description: "Failover is complete. When AWS works again, run: bifrostctl failback"
+          description: "Failover is complete. When primary works again, run: bifrostctl failback start"
 
       - alert: BackupUnhealthy
         expr: bifrost_state == 2 and bifrost_backup_up == 0

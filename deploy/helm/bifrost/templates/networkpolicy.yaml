@@ -1,0 +1,84 @@
+{{- if .Values.networkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "bifrost.fullname" . }}
+  labels:
+    {{- include "bifrost.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "bifrost.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    # Restrict operator UI/API ingress (port 8080) to the sandboxed MCP pod (if enabled)
+    # and any explicitly allowlisted peers. `kubectl port-forward` still works without extra peers.
+    {{- if or .Values.mcp.enabled .Values.networkPolicy.allowUiFrom }}
+    - from:
+        {{- if .Values.mcp.enabled }}
+        - podSelector:
+            matchLabels:
+              {{- include "bifrost.mcpSelectorLabels" . | nindent 14 }}
+        {{- end }}
+        {{- with .Values.networkPolicy.allowUiFrom }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.config.uiPort }}
+    {{- end }}
+    # Allow Prometheus / VictoriaMetrics scraping on the metrics port
+    - from:
+        {{- if .Values.networkPolicy.allowMetricsNamespaceSelector }}
+        - namespaceSelector:
+            {{- toYaml .Values.networkPolicy.allowMetricsNamespaceSelector | nindent 12 }}
+        {{- else }}
+        - podSelector: {}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.config.metricsPort }}
+{{- if .Values.mcp.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "bifrost.fullname" . }}-mcp
+  labels:
+    {{- include "bifrost.mcpLabels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "bifrost.mcpSelectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        {{- if .Values.networkPolicy.allowMcpFrom }}
+        {{- toYaml .Values.networkPolicy.allowMcpFrom | nindent 8 }}
+        {{- else }}
+        - podSelector: {}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 8081
+  egress:
+    # Allow cluster DNS resolution only
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Strictly isolate MCP pod: its ONLY application egress is orchestrator:8080.
+    # All internet, cloud provider API, and cloud metadata (169.254.169.254) egress is denied.
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "bifrost.selectorLabels" . | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.config.uiPort }}
+{{- end }}
+{{- end }}

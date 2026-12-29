@@ -1,0 +1,44 @@
+#cloud-config
+# Project Bifrost — Backup server running a Docker Compose application.
+# Usage: set TF_VAR_cloud_init_file=/app/cloud-init/docker-compose.yaml
+# Customize the compose file below with your own container image and /health endpoint.
+package_update: true
+package_upgrade: false
+
+packages:
+  - ca-certificates
+  - curl
+  - ufw
+  - docker.io
+  - docker-compose-v2
+
+write_files:
+  - path: /opt/bifrost-app/docker-compose.yml
+    permissions: "0644"
+    content: |
+      services:
+        app:
+          # Replace with your production container image (must expose HTTP on port 80 with /health -> 200)
+          image: nginx:1.27-alpine
+          restart: unless-stopped
+          ports:
+            - "80:80"
+          volumes:
+            - ./html:/usr/share/nginx/html:ro
+  - path: /opt/bifrost-app/html/index.html
+    permissions: "0644"
+    content: |
+      Bifrost Docker Compose backup node active
+  - path: /opt/bifrost-app/html/health
+    permissions: "0644"
+    content: |
+      healthy
+
+runcmd:
+  - ufw default deny incoming
+  - ufw default allow outgoing
+  - ufw allow 80/tcp
+  - ufw allow 443/tcp
+  - ufw --force enable
+  - systemctl enable --now docker
+  - docker compose -f /opt/bifrost-app/docker-compose.yml up -d

@@ -1,0 +1,32 @@
+name: Feature request
+description: Propose a new capability or improvement for Project Bifrost.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem statement
+      description: Describe the operational or reliability problem you are trying to solve.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the behavior, CLI/API changes, or configuration you envision.
+    validations:
+      required: true
+
+  - type: textarea
+    id: security
+    attributes:
+      label: Security and blast-radius considerations
+      description: Does this change authentication, network exposure, MCP sandbox boundaries, or destructive actions?
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Have you tried a workaround (for example, custom cloud-init, webhook DNS, or Alertmanager)?
